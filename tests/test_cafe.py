@@ -175,9 +175,9 @@ def test_reject_bad_image_and_too_many(client):
     r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"},
                     files=[("images", ("a.exe", b"x", "application/octet-stream"))])
     assert "jpg, png, gif" in r.text
-    many = [("images", (f"{i}.jpg", b"x", "image/jpeg")) for i in range(11)]
+    many = [("images", (f"{i}.jpg", b"x", "image/jpeg")) for i in range(21)]
     r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=many)
-    assert "최대 10장" in r.text
+    assert "최대 20장" in r.text
 
 
 def test_post_requires_board_and_subject(client):
@@ -353,7 +353,6 @@ def test_saved_post_template_roundtrip(client):
     assert r.json() == {"ok": True}
     page = client.get("/cafe").text
     assert "저장한 글 불러오기" in page and "헬멧 판매" in page and "SAVED" in page
-    assert "헬멧 판매" in client.get("/cafe/settings").text
     r = client.post("/cafe/saved/1/delete")
     assert "삭제했습니다" in r.text and "저장한 글이 없습니다" in r.text
 
@@ -376,3 +375,193 @@ def test_post_page_has_now_or_later_controls(client):
     add_board(client)
     page = client.get("/cafe").text
     assert "지금 올리기" in page and "예약하기" in page and 'name="scheduled_at"' in page
+
+
+# ---------- 사진 (최소 장수·저장·최적화) ----------
+def jpg(n=1):
+    return [("images", (f"{i}.jpg", b"\xff\xd8\xff", "image/jpeg")) for i in range(n)]
+
+
+def test_min_images_blocks_post(client, tmp_path):
+    add_board(client)
+    assert "최소 사진 수를 10장" in client.post("/cafe/boards/1/min_images", data={"min_images": "10"}).text
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=jpg(3))
+    assert "최소 10장 필요합니다 (지금 3장)" in r.text
+    assert not (tmp_path / "uploads").exists() or list((tmp_path / "uploads").iterdir()) == []
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=jpg(10))
+    assert "예약했습니다" in r.text and "사진 10장" in r.text
+
+
+def test_twenty_images_allowed(client):
+    add_board(client)
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=jpg(20))
+    assert "사진 20장" in r.text
+
+
+def test_large_image_is_downscaled(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    from app.cafe import images as imgs
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+    big = Image.effect_noise((3000, 2500), 80).convert("RGB")
+    buf = io.BytesIO()
+    big.save(buf, "JPEG", quality=95)
+    assert len(buf.getvalue()) > imgs.RESIZE_ABOVE
+    name = imgs.store_uploads([("big.jpg", buf.getvalue())])[0]
+    out = Image.open(tmp_path / name)
+    assert max(out.size) <= imgs.MAX_SIDE
+
+
+def test_corrupt_big_image_rejected(tmp_path, monkeypatch):
+    from app.cafe import images as imgs
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+    with pytest.raises(imgs.ImageError):
+        imgs.store_uploads([("bad.jpg", b"x" * (imgs.RESIZE_ABOVE + 10))])
+
+
+# ---------- 자동 게시 ----------
+def save_template(client, n_images=2, **extra):
+    add_board(client)
+    data = {"name": "헬멧", "board_id": "1", "subject": "AGV 헬멧", "content": "S사이즈"}
+    data.update(extra)
+    r = client.post("/cafe/saved", data=data, files=jpg(n_images) or None)
+    assert r.status_code == 200
+    return r
+
+
+def enable_auto(client, saved_id=1, every="1", time_="09:00", **extra):
+    data = {"subject": "AGV 헬멧", "content": "S사이즈", "auto": "1", "every_days": every,
+            "run_time": time_, "public": "1"}
+    data.update(extra)
+    return client.post(f"/cafe/saved/{saved_id}/update", data=data)
+
+
+def test_saved_keeps_images_and_enable_auto(client, tmp_path):
+    save_template(client, 3)
+    page = client.get("/cafe").text
+    assert "사진 3장" in page and "자동 꺼짐" in page
+    r = enable_auto(client)
+    assert "자동 게시 켜짐" in r.text and "자동 켜짐" in r.text and "1일마다 09:00" in r.text
+    assert len(list((tmp_path / "uploads").iterdir())) == 3
+
+
+def test_auto_post_generated_when_due_and_next_run_advances(client, tmp_path):
+    from app.cafe.service import generate_auto_posts
+    save_template(client, 2)
+    enable_auto(client, every="2", time_="09:00")
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    assert generate_auto_posts(datetime(2026, 1, 1, 9, 5), lambda t, b: None) == 1
+    page = client.get("/cafe").text
+    assert "AGV 헬멧" in page and "2026-01-03 09:00" in page      # 다음 실행: 2일 뒤
+    with get_conn() as c:
+        row = c.execute("SELECT run_count, next_run FROM saved_posts").fetchone()
+        post = c.execute("SELECT saved_id, images, status FROM cafe_posts").fetchone()
+    assert row["run_count"] == 1 and post["saved_id"] == 1 and post["status"] == "pending"
+    # 사진은 복사본이라 원본과 다른 파일이다 (2 원본 + 2 복사)
+    assert len(list((tmp_path / "uploads").iterdir())) == 4
+    # 게시 글을 지워도 저장한 글의 사진은 남는다
+    client.post("/cafe/posts/1/delete")
+    assert len(list((tmp_path / "uploads").iterdir())) == 2
+    # 아직 시각 전이면 만들지 않는다
+    assert generate_auto_posts(datetime(2026, 1, 1, 9, 6), lambda t, b: None) == 0
+
+
+def test_auto_skips_missed_runs(client):
+    from app.cafe.service import generate_auto_posts
+    save_template(client, 1)
+    enable_auto(client)
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    assert generate_auto_posts(datetime(2026, 1, 10, 12, 0), lambda t, b: None) == 1  # 밀린 9번을 한꺼번에 올리지 않음
+    with get_conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM cafe_posts").fetchone()[0] == 1
+        assert c.execute("SELECT next_run FROM saved_posts").fetchone()[0] == "2026-01-11T09:00"
+
+
+def test_auto_waits_while_previous_post_pending(client):
+    from app.cafe.service import generate_auto_posts
+    save_template(client, 1)
+    enable_auto(client)
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    assert generate_auto_posts(datetime(2026, 1, 1, 9, 5), lambda t, b: None) == 1
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    assert generate_auto_posts(datetime(2026, 1, 1, 9, 6), lambda t, b: None) == 0  # 이전 글이 아직 대기 중
+
+
+def test_auto_failure_pauses_template(client):
+    from app.cafe.service import generate_auto_posts
+    save_template(client, 1)
+    enable_auto(client)
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    generate_auto_posts(datetime(2026, 1, 1, 9, 5), lambda t, b: None)
+    notes = []
+    def boom(*a):
+        raise naver.NaverError("HTTP 403: error 999")
+    process_due_posts(datetime(2026, 1, 1, 9, 6), boom, lambda t, b: notes.append((t, b)))
+    page = client.get("/cafe").text
+    assert "자동 꺼짐" in page and "error 999" in page
+    assert "자동 게시를 멈췄습니다" in notes[0][1]
+
+
+def test_auto_pauses_when_board_deleted_images_missing(client, tmp_path):
+    from app.cafe.service import generate_auto_posts
+    save_template(client, 2)
+    enable_auto(client)
+    for f in (tmp_path / "uploads").iterdir():
+        f.unlink()
+    with get_conn() as c:
+        c.execute("UPDATE saved_posts SET next_run = '2026-01-01T09:00'")
+    notes = []
+    assert generate_auto_posts(datetime(2026, 1, 1, 9, 5), lambda t, b: notes.append(t)) == 0
+    assert "자동 꺼짐" in client.get("/cafe").text and notes == ["자동 게시를 멈췄습니다"]
+
+
+def test_cannot_enable_auto_without_enough_images(client):
+    save_template(client, 3)
+    client.post("/cafe/boards/1/min_images", data={"min_images": "10"})
+    r = enable_auto(client)
+    assert "자동 게시를 켤 수 없습니다 (최소 10장, 지금 3장)" in r.text
+    assert "자동 꺼짐" in r.text
+    assert "사진이 부족합니다" in client.post("/cafe/saved/1/run").text
+
+
+def test_replace_images_on_update(client, tmp_path):
+    save_template(client, 2)
+    client.post("/cafe/saved/1/update", data={"subject": "s", "content": "c", "every_days": "1", "run_time": "09:00"},
+                files=jpg(5))
+    assert "사진 5장" in client.get("/cafe").text
+    assert len(list((tmp_path / "uploads").iterdir())) == 5   # 기존 2장은 지워짐
+
+
+def test_update_validation(client):
+    save_template(client, 1)
+    assert "시각 형식" in client.post("/cafe/saved/1/update", data={"run_time": "25:99", "every_days": "1"}).text
+    assert "1~60일" in client.post("/cafe/saved/1/update", data={"run_time": "09:00", "every_days": "0"}).text
+
+
+def test_run_now_creates_pending_post(client):
+    save_template(client, 1)
+    r = client.post("/cafe/saved/1/run")
+    assert "예약" in r.text
+    with get_conn() as c:
+        assert c.execute("SELECT status, saved_id FROM cafe_posts").fetchone()[:] == ("pending", 1)
+
+
+def test_delete_saved_removes_images(client, tmp_path):
+    save_template(client, 2)
+    client.post("/cafe/saved/1/delete")
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_daily_cap_postpones(client, monkeypatch):
+    monkeypatch.setenv("MAX_POSTS_PER_DAY", "1")
+    make_post(client, scheduled_at="2026-01-01T09:00")
+    client.post("/cafe/posts", data={"board_id": "1", "subject": "둘째", "scheduled_at": "2026-01-01T09:01"})
+    ok = lambda *a: "https://cafe.naver.com/x/1"
+    assert process_due_posts(datetime(2026, 1, 1, 10, 0), ok, lambda t, b: None) == 1
+    assert process_due_posts(datetime(2026, 1, 1, 10, 1), ok, lambda t, b: None) == 0   # 상한
+    assert process_due_posts(datetime(2026, 1, 2, 10, 0), ok, lambda t, b: None) == 1   # 다음 날

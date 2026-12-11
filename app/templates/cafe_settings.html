@@ -56,6 +56,10 @@
     </form>
     {% else %}<span class="meta">등록된 말머리가 없습니다.</span>{% endfor %}
   </div>
+  <form class="row" method="post" action="/cafe/boards/{{ b.id }}/min_images" style="margin-top:12px">
+    <span class="meta">최소 사진 수 (모자라면 올리기 전에 막음)</span>
+    <span class="actions"><input type="number" name="min_images" value="{{ b.min_images }}" min="0" max="20" style="width:80px"><button class="btn small ghost" type="submit">저장</button></span>
+  </form>
   <details style="margin-top:10px">
     <summary>말머리 추가</summary>
     <form class="add" method="post" action="/cafe/boards/{{ b.id }}/heads" style="margin-top:10px">
@@ -75,13 +79,4 @@
   </details>
 </article>
 {% else %}<p class="empty">등록된 게시판이 없습니다.</p>{% endfor %}
-
-<h2 class="sec">저장한 글 (내 템플릿)</h2>
-<p class="meta" style="margin:-4px 2px 10px">글쓰기 화면에서 "이 글 저장하기"로 저장하고, 거기서 불러옵니다.</p>
-{% for s in saved %}
-<article class="card"><div class="row">
-  <div><h3>{{ s.name }}</h3><div class="meta">{{ s.board_name or '(삭제된 게시판)' }}{% if s.subject %} · {{ s.subject }}{% endif %}</div></div>
-  <form method="post" action="/cafe/saved/{{ s.id }}/delete" onsubmit="return confirm('저장한 글을 삭제할까요?')"><button class="btn small danger" type="submit">삭제</button></form>
-</div></article>
-{% else %}<p class="empty">저장한 글이 없습니다.</p>{% endfor %}
 {% endblock %}

@@ -1,7 +1,5 @@
 import json
 import secrets
-import time
-import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import List
@@ -11,19 +9,15 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app.cafe import images as imgs
 from app.cafe import naver
 from app.cafe.parse import parse_board_url
-from app.cafe.service import FMT
+from app.cafe.service import FMT, create_post_from_saved, first_run, max_posts_per_day
 from app.core import config
 from app.core.db import get_conn
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
-
-ALLOWED_EXT = {".jpg", ".jpeg", ".png", ".gif"}
-MAX_IMAGES = 10          # 네이버 쪽 제한이 확인되지 않아 보수적으로 제한
-MAX_IMAGE_BYTES = 10 * 1024 * 1024
-
 
 def _back(path: str, notice: str = "") -> RedirectResponse:
     url = path + (f"?notice={quote(notice)}" if notice else "")
@@ -54,15 +48,18 @@ def cafe_page(request: Request, notice: str = ""):
         ).fetchall()
     posts = [{**dict(p), "image_count": len(json.loads(p["images"]))} for p in posts]
     with get_conn() as conn:
-        saved = [dict(r) for r in conn.execute("SELECT * FROM saved_posts ORDER BY id DESC")]
+        saved = [{**dict(r), "image_count": len(json.loads(r["images"]))} for r in conn.execute(
+            "SELECT s.*, b.name AS board_name, b.min_images AS min_images FROM saved_posts s "
+            "LEFT JOIN cafe_boards b ON b.id = s.board_id ORDER BY s.id DESC")]
     heads = _heads_by_board()
     boards_data = [{"id": b["id"], "name": b["name"], "form_text": b["form_text"],
+                    "min_images": b["min_images"],
                     "heads": [{"id": h["id"], "name": h["name"]} for h in heads.get(b["id"], [])]}
                    for b in boards]
     return templates.TemplateResponse(request, "cafe.html", {
         "boards": boards, "boards_data": boards_data, "saved": saved, "posts": posts, "notice": notice,
         "dry_run": config.dry_run(), "connected": naver.token_status() is not None,
-        "max_images": MAX_IMAGES,
+        "max_images": imgs.max_images(), "max_per_day": max_posts_per_day(),
     })
 
 
@@ -70,12 +67,9 @@ def cafe_page(request: Request, notice: str = ""):
 def settings_page(request: Request, notice: str = ""):
     with get_conn() as conn:
         boards = conn.execute("SELECT * FROM cafe_boards ORDER BY id").fetchall()
-        saved = conn.execute(
-            "SELECT s.*, b.name AS board_name FROM saved_posts s "
-            "LEFT JOIN cafe_boards b ON b.id = s.board_id ORDER BY s.id DESC").fetchall()
     exp = naver.token_status()
     return templates.TemplateResponse(request, "cafe_settings.html", {
-        "boards": boards, "heads": _heads_by_board(), "saved": saved, "notice": notice, "dry_run": config.dry_run(),
+        "boards": boards, "heads": _heads_by_board(), "notice": notice, "dry_run": config.dry_run(),
         "has_keys": bool(config.naver_client_id() and config.naver_client_secret()),
         "connected": exp is not None,
         "expires": datetime.fromtimestamp(exp).strftime("%Y-%m-%d %H:%M") if exp else "",
@@ -139,8 +133,19 @@ def delete_board(board_id: int):
     with get_conn() as conn:
         conn.execute("DELETE FROM cafe_boards WHERE id = ?", (board_id,))
         conn.execute("DELETE FROM board_heads WHERE board_id = ?", (board_id,))
+        old = conn.execute("SELECT images FROM saved_posts WHERE board_id = ?", (board_id,)).fetchall()
         conn.execute("DELETE FROM saved_posts WHERE board_id = ?", (board_id,))
+    for r in old:
+        imgs.delete_images(json.loads(r["images"]))
     return _back("/cafe/settings")
+
+
+@router.post("/cafe/boards/{board_id}/min_images")
+def set_min_images(board_id: int, min_images: int = Form(0)):
+    n = max(0, min(min_images, imgs.max_images()))
+    with get_conn() as conn:
+        conn.execute("UPDATE cafe_boards SET min_images = ? WHERE id = ?", (n, board_id))
+    return _back("/cafe/settings", f"최소 사진 수를 {n}장으로 저장했습니다")
 
 
 @router.post("/cafe/boards/{board_id}/form")
@@ -169,25 +174,104 @@ def delete_head(head_pk: int):
     return _back("/cafe/settings")
 
 
-# ---------- 저장한 글 (내 템플릿) ----------
+# ---------- 저장한 글 (내 템플릿 + 자동 게시) ----------
+def _get_saved(saved_id: int):
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM saved_posts WHERE id = ?", (saved_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "저장한 글을 찾을 수 없습니다")
+    return row
+
+
 @router.post("/cafe/saved")
-def save_post_template(name: str = Form(...), board_id: int = Form(...), head: str = Form(""),
-                       subject: str = Form(""), content: str = Form("")):
+async def save_post_template(name: str = Form(...), board_id: int = Form(...), head: str = Form(""),
+                             subject: str = Form(""), content: str = Form(""),
+                             images: List[UploadFile] = File(default=[])):
     if not name.strip():
         raise HTTPException(400, "이름을 입력해 주세요")
     with get_conn() as conn:
         if conn.execute("SELECT 1 FROM cafe_boards WHERE id = ?", (board_id,)).fetchone() is None:
             raise HTTPException(404, "게시판을 찾을 수 없습니다")
-        conn.execute("INSERT INTO saved_posts (name, board_id, head_pk, subject, content) VALUES (?, ?, ?, ?, ?)",
-                     (name.strip(), board_id, head.strip(), subject, content))
+    files = [f for f in images if f.filename]
+    if len(files) > imgs.max_images():
+        raise HTTPException(400, f"사진은 최대 {imgs.max_images()}장까지 올릴 수 있습니다")
+    try:
+        names = imgs.store_uploads([(f.filename, await f.read()) for f in files])
+    except imgs.ImageError as e:
+        raise HTTPException(400, str(e))
+    with get_conn() as conn:
+        conn.execute("INSERT INTO saved_posts (name, board_id, head_pk, subject, content, images) "
+                     "VALUES (?, ?, ?, ?, ?, ?)",
+                     (name.strip(), board_id, head.strip(), subject, content, json.dumps(names)))
     return {"ok": True}
+
+
+@router.post("/cafe/saved/{saved_id}/update")
+async def update_saved(saved_id: int, subject: str = Form(""), content: str = Form(""),
+                       public: str = Form(""), auto: str = Form(""), every_days: int = Form(1),
+                       run_time: str = Form("09:00"), images: List[UploadFile] = File(default=[])):
+    old = _get_saved(saved_id)
+    try:
+        datetime.strptime(run_time, "%H:%M")
+    except ValueError:
+        return _back("/cafe", "자동 게시 시각 형식이 올바르지 않습니다")
+    if not 1 <= every_days <= 60:
+        return _back("/cafe", "간격은 1~60일로 입력해 주세요")
+    files = [f for f in images if f.filename]
+    if len(files) > imgs.max_images():
+        return _back("/cafe", f"사진은 최대 {imgs.max_images()}장까지 올릴 수 있습니다")
+    new_names = None
+    if files:
+        try:
+            new_names = imgs.store_uploads([(f.filename, await f.read()) for f in files])
+        except imgs.ImageError as e:
+            return _back("/cafe", str(e))
+    names = new_names if new_names is not None else json.loads(old["images"])
+    need = _min_images(old["board_id"])
+    if auto and len(names) < need:
+        if new_names:
+            imgs.delete_images(new_names)
+        return _back("/cafe", f"사진이 부족해서 자동 게시를 켤 수 없습니다 (최소 {need}장, 지금 {len(names)}장)")
+
+    if auto:
+        changed = (not old["auto_enabled"] or old["run_time"] != run_time
+                   or old["every_days"] != every_days or not old["next_run"])
+        next_run = first_run(datetime.now(), run_time).strftime(FMT) if changed else old["next_run"]
+    else:
+        next_run = ""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE saved_posts SET subject = ?, content = ?, public = ?, images = ?, auto_enabled = ?, "
+            "every_days = ?, run_time = ?, next_run = ? WHERE id = ?",
+            (subject, content, 1 if public else 0, json.dumps(names), 1 if auto else 0,
+             every_days, run_time, next_run, saved_id))
+    if new_names is not None:
+        imgs.delete_images(json.loads(old["images"]))
+    msg = f"저장했습니다 — 자동 게시 켜짐, 다음 실행 {next_run.replace('T', ' ')}" if auto else "저장했습니다"
+    return _back("/cafe", msg)
+
+
+@router.post("/cafe/saved/{saved_id}/run")
+def run_saved_now(saved_id: int):
+    saved = _get_saved(saved_id)
+    need = _min_images(saved["board_id"])
+    have = len(json.loads(saved["images"]))
+    if have < need:
+        return _back("/cafe", f"사진이 부족합니다 (최소 {need}장, 지금 {have}장)")
+    try:
+        create_post_from_saved(saved, datetime.now())
+    except Exception as e:
+        return _back("/cafe", f"올리지 못했습니다: {e}")
+    return _back("/cafe", "지금 한 번 올리도록 예약했습니다")
 
 
 @router.post("/cafe/saved/{saved_id}/delete")
 def delete_saved(saved_id: int):
+    saved = _get_saved(saved_id)
     with get_conn() as conn:
         conn.execute("DELETE FROM saved_posts WHERE id = ?", (saved_id,))
-    return _back("/cafe/settings", "저장한 글을 삭제했습니다")
+    imgs.delete_images(json.loads(saved["images"]))
+    return _back("/cafe", "저장한 글을 삭제했습니다")
 
 
 # ---------- 예약 글 ----------
@@ -215,32 +299,32 @@ async def create_post(board_id: int = Form(...), subject: str = Form(...), conte
         return _back("/cafe", "게시 시각 형식이 올바르지 않습니다")
 
     files = [f for f in images if f.filename]
-    if len(files) > MAX_IMAGES:
-        return _back("/cafe", f"사진은 최대 {MAX_IMAGES}장까지 올릴 수 있습니다")
-    saved = []
-    updir = Path(config.upload_dir())
-    for f in files:
-        ext = Path(f.filename).suffix.lower()
-        data = await f.read()
-        if ext not in ALLOWED_EXT:
-            return _back("/cafe", "사진은 jpg, png, gif 파일만 올릴 수 있습니다")
-        if len(data) > MAX_IMAGE_BYTES:
-            return _back("/cafe", "사진 한 장은 10MB 이하여야 합니다")
-        saved.append((uuid.uuid4().hex + ext, data))
-    updir.mkdir(parents=True, exist_ok=True)
-    for name, data in saved:
-        (updir / name).write_bytes(data)
+    min_needed = _min_images(board_id)
+    if len(files) > imgs.max_images():
+        return _back("/cafe", f"사진은 최대 {imgs.max_images()}장까지 올릴 수 있습니다")
+    if len(files) < min_needed:
+        return _back("/cafe", f"이 게시판은 사진이 최소 {min_needed}장 필요합니다 (지금 {len(files)}장)")
+    try:
+        names = imgs.store_uploads([(f.filename, await f.read()) for f in files])
+    except imgs.ImageError as e:
+        return _back("/cafe", str(e))
 
     h = _find_head(board_id, head)
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO cafe_posts (board_id, subject, content, images, public, scheduled_at, created_at, "
             "head_id, head_name, head_prefix) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (board_id, subject.strip(), content, json.dumps([n for n, _ in saved]),
+            (board_id, subject.strip(), content, json.dumps(names),
              1 if public else 0, when, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
              h["head_id"], h["name"], h["prefix_title"]),
         )
     return _back("/cafe", "예약했습니다")
+
+
+def _min_images(board_id: int) -> int:
+    with get_conn() as conn:
+        row = conn.execute("SELECT min_images FROM cafe_boards WHERE id = ?", (board_id,)).fetchone()
+    return row["min_images"] if row else 0
 
 
 def _find_head(board_id: int, head: str):
@@ -306,9 +390,5 @@ def delete_post(post_id: int):
     post = _get_post(post_id)
     with get_conn() as conn:
         conn.execute("DELETE FROM cafe_posts WHERE id = ?", (post_id,))
-    for name in json.loads(post["images"]):
-        try:
-            (Path(config.upload_dir()) / name).unlink()
-        except OSError:
-            pass
+    imgs.delete_images(json.loads(post["images"]))
     return _back("/cafe")

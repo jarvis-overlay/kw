@@ -51,7 +51,7 @@ header.top .sub { color: var(--muted); font-size: .9rem; }
 
 form.add { display: grid; gap: 10px; }
 input, textarea, button { font: inherit; color: inherit; }
-input[type=text], input[name=title], input[type=datetime-local], textarea {
+input[type=text], input[name=title], input[type=datetime-local], input[type=number], input[type=time], input[name=subject], textarea {
   width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--line);

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.cafe.router import router as cafe_router
-from app.cafe.service import process_due_posts
+from app.cafe.service import generate_auto_posts, process_due_posts
 from app.core.db import init_db
 from app.notes.router import router as notes_router
 from app.notify.router import router as notify_router
@@ -23,6 +23,7 @@ async def lifespan(app: FastAPI):
     if os.environ.get("DISABLE_SCHEDULER") != "1":
         scheduler = BackgroundScheduler()
         scheduler.add_job(check_due, "interval", seconds=30, max_instances=1)
+        scheduler.add_job(generate_auto_posts, "interval", seconds=30, max_instances=1)
         scheduler.add_job(process_due_posts, "interval", seconds=30, max_instances=1)
         scheduler.start()
     yield
