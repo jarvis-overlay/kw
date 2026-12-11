@@ -47,7 +47,6 @@ def _heads_by_board() -> dict:
 def cafe_page(request: Request, notice: str = ""):
     with get_conn() as conn:
         boards = conn.execute("SELECT * FROM cafe_boards ORDER BY id").fetchall()
-        tpls = [dict(r) for r in conn.execute("SELECT * FROM post_templates ORDER BY id")]
         posts = conn.execute(
             "SELECT p.*, b.name AS board_name FROM cafe_posts p "
             "LEFT JOIN cafe_boards b ON b.id = p.board_id "
@@ -59,7 +58,7 @@ def cafe_page(request: Request, notice: str = ""):
                     "heads": [{"id": h["id"], "name": h["name"]} for h in heads.get(b["id"], [])]}
                    for b in boards]
     return templates.TemplateResponse(request, "cafe.html", {
-        "boards": boards, "boards_data": boards_data, "tpls": tpls, "posts": posts, "notice": notice,
+        "boards": boards, "boards_data": boards_data, "posts": posts, "notice": notice,
         "dry_run": config.dry_run(), "connected": naver.token_status() is not None,
         "max_images": MAX_IMAGES,
     })
@@ -69,10 +68,9 @@ def cafe_page(request: Request, notice: str = ""):
 def settings_page(request: Request, notice: str = ""):
     with get_conn() as conn:
         boards = conn.execute("SELECT * FROM cafe_boards ORDER BY id").fetchall()
-        tpls = conn.execute("SELECT * FROM post_templates ORDER BY id").fetchall()
     exp = naver.token_status()
     return templates.TemplateResponse(request, "cafe_settings.html", {
-        "boards": boards, "heads": _heads_by_board(), "tpls": tpls, "notice": notice, "dry_run": config.dry_run(),
+        "boards": boards, "heads": _heads_by_board(), "notice": notice, "dry_run": config.dry_run(),
         "has_keys": bool(config.naver_client_id() and config.naver_client_secret()),
         "connected": exp is not None,
         "expires": datetime.fromtimestamp(exp).strftime("%Y-%m-%d %H:%M") if exp else "",
@@ -162,23 +160,6 @@ def add_head(board_id: int, name: str = Form(...), head_id: str = Form(...), pre
 def delete_head(head_pk: int):
     with get_conn() as conn:
         conn.execute("DELETE FROM board_heads WHERE id = ?", (head_pk,))
-    return _back("/cafe/settings")
-
-
-# ---------- 양식 ----------
-@router.post("/cafe/templates")
-def add_template(name: str = Form(...), subject: str = Form(""), content: str = Form("")):
-    if name.strip():
-        with get_conn() as conn:
-            conn.execute("INSERT INTO post_templates (name, subject, content) VALUES (?, ?, ?)",
-                         (name.strip(), subject, content))
-    return _back("/cafe/settings")
-
-
-@router.post("/cafe/templates/{tpl_id}/delete")
-def delete_template(tpl_id: int):
-    with get_conn() as conn:
-        conn.execute("DELETE FROM post_templates WHERE id = ?", (tpl_id,))
     return _back("/cafe/settings")
 
 

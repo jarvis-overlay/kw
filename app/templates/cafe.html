@@ -15,12 +15,6 @@
   </select>
   <label class="lbl">말머리</label>
   <select name="head" id="head"><option value="">말머리 없음</option></select>
-  {% if tpls %}
-  <select id="tpl">
-    <option value="">양식 불러오기 (선택)</option>
-    {% for t in tpls %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
-  </select>
-  {% endif %}
   <input name="subject" id="subject" placeholder="제목" required autocomplete="off">
   <textarea name="content" id="content" rows="7" placeholder="본문 (줄바꿈이 그대로 반영됩니다)"></textarea>
   <label class="lbl">사진 (최대 {{ max_images }}장, jpg·png·gif)</label>
@@ -66,7 +60,6 @@
 {% endblock %}
 {% block scripts %}
 <script>
-const TPL = {{ tpls|tojson }};
 const BOARDS = {{ boards_data|tojson }};
 const boardSel = document.getElementById('board');
 const headSel = document.getElementById('head');
@@ -85,13 +78,5 @@ function applyBoard() {
   }
 }
 if (boardSel) { boardSel.onchange = applyBoard; applyBoard(); }
-const sel = document.getElementById('tpl');
-if (sel) sel.onchange = () => {
-  const t = TPL.find(x => String(x.id) === sel.value);
-  if (!t) return;
-  document.getElementById('subject').value = t.subject;
-  document.getElementById('content').value = t.content;
-  toast('양식을 불러왔습니다');
-};
 </script>
 {% endblock %}

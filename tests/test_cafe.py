@@ -234,15 +234,6 @@ def test_cannot_edit_finished_post(client):
     assert "수정할 수 없습니다" in client.get("/cafe/posts/1/edit").text
 
 
-def test_templates_crud(client):
-    r = client.post("/cafe/templates", data={"name": "고유양식명", "subject": "[판매] ", "content": "상태: "})
-    assert "고유양식명" in r.text
-    add_board(client)
-    page = client.get("/cafe").text
-    assert "양식 불러오기" in page and '"id": 1' in page  # 양식 데이터는 JSON(\uXXXX)으로 들어간다
-    assert "고유양식명" not in client.post("/cafe/templates/1/delete").text
-
-
 # ---------- 말머리·게시판 양식 ----------
 def add_head(client, board=1, name="서울", head_id="3", prefix=""):
     data = {"name": name, "head_id": head_id}

@@ -67,7 +67,7 @@
   </details>
 
   <details style="margin-top:10px">
-    <summary>글 양식 {{ '(저장됨)' if b.form_text else '(없음)' }}</summary>
+    <summary>이 게시판 글 양식 {{ '(저장됨)' if b.form_text else '(없음)' }} — 게시판을 고르면 본문에 자동 입력</summary>
     <form class="add" method="post" action="/cafe/boards/{{ b.id }}/form" style="margin-top:10px">
       <textarea name="form_text" rows="8">{{ b.form_text }}</textarea>
       <button class="btn small" type="submit">양식 저장</button>
@@ -75,18 +75,4 @@
   </details>
 </article>
 {% else %}<p class="empty">등록된 게시판이 없습니다.</p>{% endfor %}
-
-<h2 class="sec">글 양식</h2>
-<form class="card add" method="post" action="/cafe/templates">
-  <input name="name" placeholder="양식 이름 (예: 중고 판매 기본)" required autocomplete="off">
-  <input name="subject" placeholder="제목 기본값" autocomplete="off">
-  <textarea name="content" rows="5" placeholder="본문 기본값 (예: 상품 상태, 가격, 거래 방법)"></textarea>
-  <button class="btn" type="submit">양식 저장</button>
-</form>
-{% for t in tpls %}
-<article class="card"><div class="row">
-  <div><h3>{{ t.name }}</h3><div class="meta">{{ t.subject }}</div></div>
-  <form method="post" action="/cafe/templates/{{ t.id }}/delete" onsubmit="return confirm('양식을 삭제할까요?')"><button class="btn small danger" type="submit">삭제</button></form>
-</div></article>
-{% else %}<p class="empty">저장된 양식이 없습니다.</p>{% endfor %}
 {% endblock %}
