@@ -1,0 +1,43 @@
+# (프로젝트명 확인 필요)
+
+## 1. 프로젝트 설명
+개인용 웹앱. ① 메모·스케줄·알림·자주 쓰는 AI 질문 프리셋 관리, ② 네이버 카페 판매글(사진·양식)을
+지정 시각에 자동 게시. 개인 1인 사용, 맥북 서버에서 자체 호스팅.
+
+## 2. 실행 방법 (예정, 코드 생성 후 확정)
+- 가상환경: `python -m venv .venv` → `pip install -r requirements.txt`
+- 로컬 실행: `.venv\Scripts\uvicorn app.main:app --reload` (http://127.0.0.1:8000)
+- 기술 스택 후보: Python, FastAPI, SQLite, APScheduler, Playwright 또는 네이버 카페 공식 API (확인 필요: 최종 확정)
+
+## 3. 시험·검사 명령
+- `.venv\Scripts\python -m pytest` (임시 SQLite 사용, 현재 4개 통과)
+- 안전 실행 규칙: 시험은 임시 SQLite 파일만 사용하고, 네이버 카페·AI API는 mock으로 대체한다.
+  카페 게시 기능은 `DRY_RUN=1`이면 실제 게시 없이 로그만 남긴다. 개발·시험 중 기본값은 DRY_RUN=1.
+- 실제 카페 게시/실제 AI 호출을 하는 시험은 없음. 필요하면 사용자 승인 후 수동 1회.
+
+## 4. 금지 사항
+- `.env`, 네이버 로그인 정보·세션 쿠키, API 키는 커밋 금지. 이름과 위치만 문서에 적는다(`.env.example` 사용).
+- `data/`(SQLite, 업로드 사진, 브라우저 세션)는 `.gitignore` 처리.
+- 운영 맥북(/Users/wook/...)에 AI가 직접 접속·명령 실행 금지. SSH는 사람이 인증하며,
+  sudo가 필요한 작업은 스크립트 파일로 만들어 사용자가 실행한다.
+- 맥북 프로젝트 경로는 홈 바로 아래(Desktop/Documents/Downloads 밑 금지, macOS TCC 문제).
+- 네이버 약관·이용 제한을 지킨다(과도한 빈도 게시 금지, 소량·간격 두고 게시).
+- 그 외 별도로 건드리면 안 되는 파일: 없음(사용자 확인).
+
+## 5. 영역 지도 (초기 구조 예정)
+- 메모·스케줄·알림: app/notes, app/schedule, app/notify
+- AI 프리셋: app/ai_presets (사용할 AI: 확인 필요)
+- 카페 자동 게시: app/cafe (양식·사진·예약·게시 실행)
+- 공통(설정·DB·스케줄러): app/core
+- 배포 스크립트: scripts/
+
+## 6. 문서 규칙
+- 기능 추가/변경 시 README의 기능 목록 갱신
+- 환경변수 추가 시 `.env.example` + README 갱신
+- 배포·서버 설정 변경 시 `scripts/DEPLOY.md` 갱신
+
+## 7. 브랜치·배포 규칙
+- 혼자 개발, main 직접 푸시 허용 (`.claude/dev-system.json` 참고). GitHub 저장소: https://github.com/jarvis-overlay/kw.git (origin, 기본 브랜치 main).
+- 배포 대상: 자체 운영 맥북(pm2 + Cloudflare Tunnel). 기존 hion 서버와 같은 구조를 참고한다
+  (main push → 90초 주기 자동 pull·build·재시작, 실패 시 롤백).
+- 확인 필요: 이 프로젝트에 자동배포 적용 여부(또는 처음엔 수동), 도메인/하위 주소, 맥북 Python 설치 방식, 맥북 폴더 이름.

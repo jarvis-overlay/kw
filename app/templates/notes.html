@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>메모</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
+form.add{display:grid;gap:.5rem;margin-bottom:2rem}
+input,textarea,button{font:inherit;padding:.5rem}
+.note{border:1px solid #ccc;border-radius:8px;padding:.75rem 1rem;margin-bottom:.75rem}
+.note h3{margin:0 0 .25rem}
+.note pre{white-space:pre-wrap;margin:.25rem 0;font:inherit}
+.meta{color:#777;font-size:.8rem}
+</style>
+</head>
+<body>
+<h1>메모</h1>
+<form class="add" method="post" action="/notes">
+  <input name="title" placeholder="제목" required>
+  <textarea name="body" rows="3" placeholder="내용"></textarea>
+  <button type="submit">추가</button>
+</form>
+{% for n in notes %}
+<div class="note">
+  <h3>{{ n.title }}</h3>
+  <pre>{{ n.body }}</pre>
+  <div class="meta">{{ n.created_at }}</div>
+  <form method="post" action="/notes/{{ n.id }}/delete"><button type="submit">삭제</button></form>
+</div>
+{% else %}
+<p>메모가 없습니다.</p>
+{% endfor %}
+</body>
+</html>
