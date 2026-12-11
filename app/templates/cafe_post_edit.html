@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}예약 글 수정{% endblock %}
+{% block heading %}예약 글 수정{% endblock %}
+{% block content %}
+<form class="card add" method="post" action="/cafe/posts/{{ post.id }}/edit">
+  <select name="board_id" required>
+    {% for b in boards %}<option value="{{ b.id }}" {{ 'selected' if b.id == post.board_id }}>{{ b.name }}</option>{% endfor %}
+  </select>
+  <input name="subject" value="{{ post.subject }}" required autocomplete="off">
+  <textarea name="content" rows="8">{{ post.content }}</textarea>
+  <label class="lbl">게시 시각</label>
+  <input type="datetime-local" name="scheduled_at" value="{{ post.scheduled_at }}">
+  <label class="check"><input type="checkbox" name="public" value="1" {{ 'checked' if post.public }}> 전체 공개</label>
+  <p class="meta">사진은 수정할 수 없습니다. 바꾸려면 삭제 후 다시 예약해 주세요.</p>
+  <button class="btn" type="submit">저장</button>
+  <a class="btn ghost" href="/cafe">취소</a>
+</form>
+{% endblock %}

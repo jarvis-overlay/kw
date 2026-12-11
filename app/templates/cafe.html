@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}카페 게시{% endblock %}
+{% block heading %}카페 게시{% endblock %}
+{% block sub %}<a class="top-link" href="/cafe/settings">설정</a>{% endblock %}
+{% block content %}
+{% if notice %}<div class="banner">{{ notice }}</div>{% endif %}
+{% if dry_run %}<div class="banner warn"><b>시험 모드</b> — 지금은 실제로 카페에 올리지 않습니다. (<code>.env</code>의 <code>DRY_RUN=0</code>이면 실제로 올라갑니다)</div>{% endif %}
+{% if not connected %}<div class="banner err">네이버 계정이 연결되지 않았습니다. <a class="top-link" href="/cafe/settings">설정에서 연결하기</a></div>{% endif %}
+
+{% if boards %}
+<form class="card add" method="post" action="/cafe/posts" enctype="multipart/form-data">
+  <select name="board_id" required>
+    {% for b in boards %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+  </select>
+  {% if tpls %}
+  <select id="tpl">
+    <option value="">양식 불러오기 (선택)</option>
+    {% for t in tpls %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  <input name="subject" id="subject" placeholder="제목" required autocomplete="off">
+  <textarea name="content" id="content" rows="7" placeholder="본문 (줄바꿈이 그대로 반영됩니다)"></textarea>
+  <label class="lbl">사진 (최대 {{ max_images }}장, jpg·png·gif)</label>
+  <input type="file" name="images" accept="image/png,image/jpeg,image/gif" multiple>
+  <label class="lbl">게시 시각 (비우면 바로 올림)</label>
+  <input type="datetime-local" name="scheduled_at">
+  <label class="check"><input type="checkbox" name="public" value="1" checked> 전체 공개</label>
+  <button class="btn" type="submit">예약하기</button>
+</form>
+{% else %}
+<div class="card"><p class="meta">먼저 <a class="top-link" href="/cafe/settings">설정</a>에서 글을 올릴 게시판을 등록해 주세요.</p></div>
+{% endif %}
+
+<h2 class="sec">예약·게시 목록</h2>
+{% for p in posts %}
+<article class="card">
+  <div class="row">
+    <div>
+      <h3>{{ p.subject }}</h3>
+      <div class="meta">{{ p.board_name or '(삭제된 게시판)' }} · {{ p.scheduled_at.replace('T', ' ') }}{% if p.image_count %} · 사진 {{ p.image_count }}장{% endif %}</div>
+    </div>
+    {% if p.status == 'posted' %}<span class="badge ok">게시 완료</span>
+    {% elif p.status == 'dryrun' %}<span class="badge">시험(미게시)</span>
+    {% elif p.status == 'failed' %}<span class="badge fail">실패</span>
+    {% elif p.status == 'posting' %}<span class="badge wait">게시 중</span>
+    {% else %}<span class="badge wait">예약됨</span>{% endif %}
+  </div>
+  {% if p.error %}<div class="err-text" style="margin-top:8px">{{ p.error }}</div>{% endif %}
+  {% if p.status == 'posted' and p.result_url %}<div style="margin-top:8px"><a class="top-link" href="{{ p.result_url }}" target="_blank" rel="noopener">게시글 열기</a></div>{% endif %}
+  <div class="actions" style="margin-top:10px">
+    {% if p.status in ('pending', 'failed') %}<a class="btn small ghost" href="/cafe/posts/{{ p.id }}/edit">수정</a>{% endif %}
+    {% if p.status == 'failed' %}
+    <form method="post" action="/cafe/posts/{{ p.id }}/retry"><button class="btn small ghost" type="submit">다시 시도</button></form>
+    {% endif %}
+    <form method="post" action="/cafe/posts/{{ p.id }}/delete" onsubmit="return confirm('이 항목을 삭제할까요? (카페에 올라간 글은 지워지지 않습니다)')">
+      <button class="btn small danger" type="submit">삭제</button>
+    </form>
+  </div>
+</article>
+{% else %}
+<p class="empty">예약된 글이 없습니다.</p>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+const TPL = {{ tpls|tojson }};
+const sel = document.getElementById('tpl');
+if (sel) sel.onchange = () => {
+  const t = TPL.find(x => String(x.id) === sel.value);
+  if (!t) return;
+  document.getElementById('subject').value = t.subject;
+  document.getElementById('content').value = t.content;
+  toast('양식을 불러왔습니다');
+};
+</script>
+{% endblock %}

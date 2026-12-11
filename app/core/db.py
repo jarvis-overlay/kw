@@ -45,6 +45,45 @@ def init_db() -> None:
                 data TEXT NOT NULL
             )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS cafe_boards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                club_id TEXT NOT NULL,
+                menu_id TEXT NOT NULL
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS post_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS cafe_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                board_id INTEGER NOT NULL,
+                subject TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                images TEXT NOT NULL DEFAULT '[]',   -- 업로드 파일명 JSON 목록
+                public INTEGER NOT NULL DEFAULT 1,
+                scheduled_at TEXT NOT NULL,          -- 'YYYY-MM-DDTHH:MM'
+                status TEXT NOT NULL DEFAULT 'pending', -- pending/posting/posted/dryrun/failed
+                result_url TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS naver_tokens (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                access_token TEXT NOT NULL,
+                refresh_token TEXT NOT NULL DEFAULT '',
+                expires_at REAL NOT NULL
+            )"""
+        )
         # 기존 DB 호환을 위한 컬럼 추가
         _add_column(conn, "notes", "pinned", "INTEGER NOT NULL DEFAULT 0")
         _add_column(conn, "schedules", "repeat_rule", "TEXT NOT NULL DEFAULT 'none'")

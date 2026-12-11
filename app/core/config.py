@@ -22,3 +22,19 @@ def vapid_subject() -> str:
 
 def dry_run() -> bool:
     return os.environ.get("DRY_RUN", "1") == "1"
+
+
+def naver_client_id() -> str:
+    return os.environ.get("NAVER_CLIENT_ID", "")
+
+
+def naver_client_secret() -> str:
+    return os.environ.get("NAVER_CLIENT_SECRET", "")
+
+
+def naver_redirect_uri() -> str:
+    return os.environ.get("NAVER_REDIRECT_URI", "http://localhost:8000/naver/callback")
+
+
+def upload_dir() -> str:
+    return os.environ.get("UPLOAD_DIR", "data/uploads")

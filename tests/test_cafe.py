@@ -1,0 +1,243 @@
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from app.cafe import naver
+from app.cafe.parse import parse_board_url
+from app.cafe.service import process_due_posts, to_html
+from app.core.db import get_conn
+
+
+# ---------- 주소 파서 ----------
+@pytest.mark.parametrize("url,expected", [
+    ("https://cafe.naver.com/f-e/cafes/12345678/menus/15", ("12345678", "15")),
+    ("https://cafe.naver.com/ca-fe/cafes/222/menus/7?viewType=L", ("222", "7")),
+    ("https://cafe.naver.com/mycafe?iframe_url=/ArticleList.nhn%3Fsearch.clubid%3D999%26search.menuid%3D3", ("999", "3")),
+    ("https://cafe.naver.com/ArticleList.nhn?search.clubid=111&search.menuid=4", ("111", "4")),
+    ("https://cafe.naver.com/mycafe", None),
+    ("", None),
+])
+def test_parse_board_url(url, expected):
+    assert parse_board_url(url) == expected
+
+
+def test_to_html_escapes_and_breaks_lines():
+    assert to_html("a<b>\nc") == "a&lt;b&gt;<br>c"
+
+
+# ---------- 설정 화면 ----------
+def add_board(client, name="중고", url="https://cafe.naver.com/f-e/cafes/100/menus/5"):
+    return client.post("/cafe/boards", data={"name": name, "url": url})
+
+
+def test_add_board_from_url(client):
+    r = add_board(client)
+    assert "카페 100 / 게시판 5" in r.text
+
+
+def test_add_board_bad_url_and_manual_ids(client):
+    r = client.post("/cafe/boards", data={"name": "x", "url": "https://cafe.naver.com/foo"})
+    assert "찾지 못했습니다" in r.text
+    r = client.post("/cafe/boards", data={"name": "수동", "club_id": "12", "menu_id": "34"})
+    assert "카페 12 / 게시판 34" in r.text
+
+
+# ---------- OAuth ----------
+def test_login_redirects_with_state_cookie(client):
+    r = client.get("/naver/login", follow_redirects=False)
+    assert r.status_code == 302
+    loc = r.headers["location"]
+    assert loc.startswith(naver.AUTH_URL) and "client_id=test-id" in loc and "auth_type" not in loc
+    assert "naver_state" in r.headers["set-cookie"]
+    r2 = client.get("/naver/login?reprompt=1", follow_redirects=False)
+    assert "auth_type=reprompt" in r2.headers["location"]
+
+
+def test_login_without_keys_shows_notice(client, monkeypatch):
+    monkeypatch.setenv("NAVER_CLIENT_ID", "")
+    r = client.get("/naver/login")
+    assert "NAVER_CLIENT_ID" in r.text
+
+
+def test_callback_rejects_bad_state(client):
+    assert client.get("/naver/callback?code=abc&state=x").status_code == 400
+    client.cookies.set("naver_state", "good")
+    assert client.get("/naver/callback?code=abc&state=bad").status_code == 400
+
+
+def test_callback_stores_token(client, monkeypatch):
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"access_token": "AT", "refresh_token": "RT", "expires_in": "3600"}
+    calls = []
+    monkeypatch.setattr(naver.requests, "post", lambda url, **kw: calls.append((url, kw)) or Resp())
+    client.cookies.set("naver_state", "good")
+    r = client.get("/naver/callback?code=abc&state=good")
+    assert "연결되었습니다" in r.text and "연결됨" in r.text
+    assert calls[0][0] == naver.TOKEN_URL and calls[0][1]["data"]["grant_type"] == "authorization_code"
+    assert naver.get_access_token() == "AT"
+    assert "연결 안 됨" in client.post("/naver/disconnect").text
+
+
+def test_token_refresh_keeps_refresh_token(client, monkeypatch):
+    naver._save_token({"access_token": "OLD", "refresh_token": "RT", "expires_in": 10}, now=time.time())
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"access_token": "NEW", "expires_in": "3600"}  # refresh_token 은 안 옴
+    seen = {}
+    monkeypatch.setattr(naver.requests, "post", lambda url, **kw: seen.update(kw) or Resp())
+    assert naver.get_access_token() == "NEW"
+    assert seen["data"]["grant_type"] == "refresh_token" and seen["data"]["refresh_token"] == "RT"
+    with get_conn() as c:
+        assert c.execute("SELECT refresh_token FROM naver_tokens").fetchone()[0] == "RT"
+
+
+def test_no_token_raises(client):
+    with pytest.raises(naver.NaverError):
+        naver.get_access_token()
+
+
+# ---------- 글쓰기 호출 ----------
+def test_post_article_dry_run_never_calls_network(client, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("네트워크 호출 금지")
+    monkeypatch.setattr(naver.requests, "post", boom)
+    assert naver.post_article("1", "2", "제목", "본문", []) == naver.DRY_RUN_RESULT
+
+
+def test_post_article_real_request_shape(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("DRY_RUN", "0")
+    naver._save_token({"access_token": "AT", "refresh_token": "RT", "expires_in": 3600})
+    img = tmp_path / "a.jpg"
+    img.write_bytes(b"\xff\xd8\xff")
+
+    class Resp:
+        status_code = 200
+        text = "ok"
+        def json(self):
+            return {"message": {"result": {"articleUrl": "https://cafe.naver.com/x/1"}}}
+    seen = {}
+    def fake_post(url, **kw):
+        seen["url"], seen["kw"] = url, kw
+        return Resp()
+    monkeypatch.setattr(naver.requests, "post", fake_post)
+    url = naver.post_article("100", "5", "한글 제목", '본문 "따옴표"', [img], public=False)
+    assert url == "https://cafe.naver.com/x/1"
+    assert seen["url"] == "https://openapi.naver.com/v1/cafe/100/menu/5/articles"
+    assert seen["kw"]["headers"]["Authorization"] == "Bearer AT"
+    parts = dict((k, v) for k, v in seen["kw"]["files"] if k != "image")
+    assert parts["subject"][1] == "%ED%95%9C%EA%B8%80%20%EC%A0%9C%EB%AA%A9"
+    assert "%22" not in parts["content"][1] and parts["openyn"][1] == "false"
+    assert [k for k, _ in seen["kw"]["files"]].count("image") == 1
+
+
+def test_post_article_http_error(client, monkeypatch):
+    monkeypatch.setenv("DRY_RUN", "0")
+    naver._save_token({"access_token": "AT", "refresh_token": "RT", "expires_in": 3600})
+
+    class Resp:
+        status_code = 403
+        text = "error 999"
+    monkeypatch.setattr(naver.requests, "post", lambda *a, **k: Resp())
+    with pytest.raises(naver.NaverError, match="403"):
+        naver.post_article("1", "2", "s", "c", [])
+
+
+# ---------- 예약 글 ----------
+def make_post(client, **extra):
+    add_board(client)
+    data = {"board_id": "1", "subject": "판매합니다", "content": "줄1\n줄2", "scheduled_at": "2020-01-01T09:00", "public": "1"}
+    data.update(extra)
+    return client.post("/cafe/posts", data=data)
+
+
+def test_create_post_with_images(client, tmp_path):
+    r = client.post("/cafe/boards", data={"name": "b", "url": "https://cafe.naver.com/f-e/cafes/1/menus/2"})
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "사진글", "content": "x",
+                                         "scheduled_at": "2030-01-01T09:00"},
+                    files=[("images", ("a.jpg", b"\xff\xd8\xff", "image/jpeg")),
+                           ("images", ("b.png", b"\x89PNG", "image/png"))])
+    assert "예약했습니다" in r.text and "사진 2장" in r.text
+    assert len(list((tmp_path / "uploads").iterdir())) == 2
+    # 삭제하면 파일도 지운다
+    client.post("/cafe/posts/1/delete")
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_reject_bad_image_and_too_many(client):
+    add_board(client)
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"},
+                    files=[("images", ("a.exe", b"x", "application/octet-stream"))])
+    assert "jpg, png, gif" in r.text
+    many = [("images", (f"{i}.jpg", b"x", "image/jpeg")) for i in range(11)]
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=many)
+    assert "최대 10장" in r.text
+
+
+def test_post_requires_board_and_subject(client):
+    r = client.post("/cafe/posts", data={"board_id": "9", "subject": "s"})
+    assert "확인해 주세요" in r.text
+
+
+def test_process_due_posts_success_and_single_per_tick(client):
+    make_post(client)
+    client.post("/cafe/posts", data={"board_id": "1", "subject": "두번째", "scheduled_at": "2020-01-01T09:01"})
+    sent, notes = [], []
+    poster = lambda club, menu, subj, html, files, pub: sent.append((club, menu, subj, html, pub)) or "https://cafe.naver.com/x/9"
+    assert process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: notes.append(t)) == 1
+    assert sent == [("100", "5", "판매합니다", "줄1<br>줄2", True)] and notes == ["카페 게시 완료"]
+    assert process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: None) == 1  # 다음 주기에 두 번째
+    assert len(sent) == 2
+    assert process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: None) == 0
+
+
+def test_future_post_not_sent(client):
+    make_post(client, scheduled_at="2099-01-01T09:00")
+    assert process_due_posts(datetime(2026, 1, 1), lambda *a: "u", lambda t, b: None) == 0
+
+
+def test_failure_is_recorded_and_not_retried_automatically(client):
+    make_post(client)
+    def boom(*a):
+        raise naver.NaverError("HTTP 403: error 999")
+    assert process_due_posts(datetime(2026, 1, 1), boom, lambda t, b: None) == 1
+    page = client.get("/cafe").text
+    assert "실패" in page and "error 999" in page
+    assert process_due_posts(datetime(2026, 1, 1), boom, lambda t, b: None) == 0  # 자동 재시도 없음
+    r = client.post("/cafe/posts/1/retry")
+    assert "예약됨" in r.text
+
+
+def test_dry_run_status(client):
+    make_post(client)
+    process_due_posts(datetime(2026, 1, 1), naver.post_article, lambda t, b: None)
+    assert "시험(미게시)" in client.get("/cafe").text
+
+
+def test_edit_post(client):
+    make_post(client, scheduled_at="2099-01-01T09:00")
+    assert "판매합니다" in client.get("/cafe/posts/1/edit").text
+    r = client.post("/cafe/posts/1/edit", data={"board_id": "1", "subject": "수정됨", "content": "c",
+                                                "scheduled_at": "2099-02-02T10:00"})
+    assert "수정됨" in r.text and "2099-02-02 10:00" in r.text
+
+
+def test_cannot_edit_finished_post(client):
+    make_post(client)
+    process_due_posts(datetime(2026, 1, 1), lambda *a: "https://cafe.naver.com/x/1", lambda t, b: None)
+    assert "수정할 수 없습니다" in client.get("/cafe/posts/1/edit").text
+
+
+def test_templates_crud(client):
+    r = client.post("/cafe/templates", data={"name": "고유양식명", "subject": "[판매] ", "content": "상태: "})
+    assert "고유양식명" in r.text
+    add_board(client)
+    page = client.get("/cafe").text
+    assert "양식 불러오기" in page and '"id": 1' in page  # 양식 데이터는 JSON(\uXXXX)으로 들어간다
+    assert "고유양식명" not in client.post("/cafe/templates/1/delete").text
