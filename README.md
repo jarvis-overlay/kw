@@ -33,6 +33,21 @@ copy .env.example .env
 - **자동 게시**: 글쓰기 화면에서 글과 사진을 채우고 "이 글 저장하기" → **카페 화면 아래 "자동 게시"** 카드에서 "자동 게시 켜기" + N일마다 + 시각을 정하면 계속 올라갑니다. 하루 최대 10개(`MAX_POSTS_PER_DAY`), 서버가 꺼져 있던 동안 밀린 횟수는 건너뛰고, 실패하면 그 글의 자동 게시는 멈추고 알림이 옵니다.
 - 배포 시 개발자센터의 서비스 URL·Callback URL에 실제 도메인을 추가하고 `NAVER_REDIRECT_URI`를 맞춥니다.
 
+## 환경변수 (.env)
+| 이름 | 기본 | 설명 |
+|---|---|---|
+| `DRY_RUN` | 1 | 1이면 실제 푸시·카페 게시 없이 로그만. 실제 게시는 0 |
+| `NAVER_CLIENT_ID` / `NAVER_CLIENT_SECRET` | - | 네이버 개발자센터 값 (커밋 금지) |
+| `NAVER_REDIRECT_URI` | `http://localhost:8000/naver/callback` | 개발자센터 Callback URL과 같아야 함 |
+| `VAPID_*` | - | `scripts/gen_vapid.py`가 생성 |
+| `MAX_IMAGES` | 20 | 글 하나의 사진 수 상한 |
+| `MAX_POSTS_PER_DAY` | 10 | 하루 게시 상한 (자동 게시 안전장치) |
+| `IMAGES_AFTER_TEXT` | 1 | 사진을 글 뒤에 배치. 0이면 네이버 기본(글 위) |
+| `DB_PATH` / `UPLOAD_DIR` | `data/app.db` / `data/uploads` | 저장 위치 |
+
+## 다른 PC에서 이어서 작업하기
+`git clone` 후 위 "실행"을 따라 하고 `HANDOFF.md`를 먼저 읽습니다. `.env`와 `data/`(DB·네이버 연결·저장한 글·사진)는 git에 없으므로 새로 만들거나 `data/`를 USB 등으로 복사합니다(네이버 토큰이 들어 있어 GitHub·메신저 전송 금지).
+
 ## 시험
 ```
 .venv\Scripts\python -m pytest

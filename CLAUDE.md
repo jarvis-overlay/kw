@@ -1,16 +1,18 @@
-# (프로젝트명 확인 필요)
+# Personal Hub (개인용 웹앱, 저장소 이름 kw)
+
+> 새 세션은 **`HANDOFF.md`를 먼저 읽는다** (현재 상태·미검증 항목·다음 할 일).
 
 ## 1. 프로젝트 설명
 개인용 웹앱. ① 메모·스케줄·알림·자주 쓰는 AI 질문 프리셋 관리, ② 네이버 카페 판매글(사진·양식)을
 지정 시각에 자동 게시. 개인 1인 사용, 맥북 서버에서 자체 호스팅.
 
-## 2. 실행 방법 (예정, 코드 생성 후 확정)
+## 2. 실행 방법
 - 가상환경: `python -m venv .venv` → `pip install -r requirements.txt`
 - 로컬 실행: `.venv\Scripts\uvicorn app.main:app --reload` (http://127.0.0.1:8000)
-- 기술 스택 후보: Python, FastAPI, SQLite, APScheduler, Playwright 또는 네이버 카페 공식 API (확인 필요: 최종 확정)
+- 기술 스택(확정): Python 3.11, FastAPI + Jinja2, SQLite, APScheduler, pywebpush, Pillow, 네이버 카페 **공식 API**(OAuth). Playwright(브라우저 자동화)는 쓰지 않음. 환경변수 표는 README 참고.
 
 ## 3. 시험·검사 명령
-- `.venv\Scripts\python -m pytest` (임시 SQLite 사용, 현재 75개 통과)
+- `.venv\Scripts\python -m pytest` (임시 SQLite 사용, 현재 84개 통과)
 - 안전 실행 규칙: 시험은 임시 SQLite 파일만 사용하고, 네이버 카페·AI API는 mock으로 대체한다.
   카페 게시 기능은 `DRY_RUN=1`이면 실제 게시 없이 로그만 남긴다. 개발·시험 중 기본값은 DRY_RUN=1.
 - 카페 시험은 requests를 mock으로 대체한다. 실제 카페 게시/실제 AI 호출을 하는 시험은 없음. 필요하면 사용자 승인 후 수동 1회.
@@ -28,7 +30,7 @@
 - 자동 게시(반복)는 하루 상한(`MAX_POSTS_PER_DAY`)·1건씩 처리·실패 시 정지 안전장치를 유지한다. 이 장치를 없애거나 완화하지 않는다.
 - 그 외 별도로 건드리면 안 되는 파일: 없음(사용자 확인).
 
-## 5. 영역 지도 (초기 구조 예정)
+## 5. 영역 지도
 - 메모: app/notes
 - 스케줄(일정·주기 확인): app/schedule, 웹 푸시: app/notify, 서비스워커·스타일: app/static/, 화면 틀: app/templates/base.html
 - AI 프리셋: app/ai_presets (사용할 AI: 확인 필요)
