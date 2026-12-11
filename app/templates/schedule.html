@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>스케줄</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
+nav a{margin-right:1rem}
+form.add{display:grid;gap:.5rem;margin:1rem 0 2rem}
+input,button{font:inherit;padding:.5rem}
+.item{border:1px solid #ccc;border-radius:8px;padding:.75rem 1rem;margin-bottom:.75rem;display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.done{opacity:.5}
+.meta{color:#777;font-size:.85rem}
+.tools{display:flex;gap:.5rem;margin-bottom:1rem}
+</style>
+</head>
+<body>
+<nav><a href="/">메모</a><a href="/schedule"><b>스케줄</b></a></nav>
+<h1>스케줄·알림</h1>
+<div class="tools">
+  <button type="button" id="enable">이 기기에서 알림 켜기</button>
+  <button type="button" id="test">테스트 알림</button>
+</div>
+<form class="add" method="post" action="/schedule">
+  <input name="title" placeholder="무엇을 알릴까요?" required>
+  <input type="datetime-local" name="remind_at" required>
+  <button type="submit">추가</button>
+</form>
+{% for i in items %}
+<div class="item {{ 'done' if i.notified }}">
+  <div>
+    <div>{{ i.title }}</div>
+    <div class="meta">{{ i.remind_at.replace('T', ' ') }}{{ ' · 알림 완료' if i.notified }}</div>
+  </div>
+  <form method="post" action="/schedule/{{ i.id }}/delete"><button type="submit">삭제</button></form>
+</div>
+{% else %}
+<p>등록된 일정이 없습니다.</p>
+{% endfor %}
+<script>
+function b64ToU8(s){const p='='.repeat((4-s.length%4)%4);const b=(s+p).replace(/-/g,'+').replace(/_/g,'/');const r=atob(b);return Uint8Array.from([...r].map(c=>c.charCodeAt(0)));}
+document.getElementById('enable').onclick = async () => {
+  if(!('serviceWorker' in navigator) || !('PushManager' in window)){alert('이 브라우저는 푸시를 지원하지 않습니다');return;}
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  if(await Notification.requestPermission() !== 'granted'){alert('알림 권한이 허용되지 않았습니다');return;}
+  const {key} = await (await fetch('/push/public-key')).json();
+  if(!key){alert('서버에 VAPID 키가 설정되지 않았습니다');return;}
+  const sub = await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:b64ToU8(key)});
+  const r = await fetch('/push/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
+  alert(r.ok ? '알림이 켜졌습니다' : '등록 실패');
+};
+document.getElementById('test').onclick = async () => {
+  const r = await (await fetch('/push/test',{method:'POST'})).json();
+  alert(r.dry_run ? 'DRY_RUN 모드라 실제로 보내지 않았습니다' : r.sent + '개 기기에 보냈습니다');
+};
+</script>
+</body>
+</html>

@@ -1,19 +1,33 @@
+import os
 from contextlib import asynccontextmanager
 
+from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 
 from app.core.db import init_db
 from app.notes.router import router as notes_router
+from app.notify.router import router as notify_router
+from app.schedule.router import router as schedule_router
+from app.schedule.service import check_due
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    scheduler = None
+    if os.environ.get("DISABLE_SCHEDULER") != "1":
+        scheduler = BackgroundScheduler()
+        scheduler.add_job(check_due, "interval", seconds=30, max_instances=1)
+        scheduler.start()
     yield
+    if scheduler:
+        scheduler.shutdown(wait=False)
 
 
 app = FastAPI(title="Personal Hub", lifespan=lifespan)
 app.include_router(notes_router)
+app.include_router(schedule_router)
+app.include_router(notify_router)
 
 
 @app.get("/health")
