@@ -53,12 +53,14 @@ def cafe_page(request: Request, notice: str = ""):
             "ORDER BY (p.status IN ('pending','posting')) DESC, p.scheduled_at"
         ).fetchall()
     posts = [{**dict(p), "image_count": len(json.loads(p["images"]))} for p in posts]
+    with get_conn() as conn:
+        saved = [dict(r) for r in conn.execute("SELECT * FROM saved_posts ORDER BY id DESC")]
     heads = _heads_by_board()
     boards_data = [{"id": b["id"], "name": b["name"], "form_text": b["form_text"],
                     "heads": [{"id": h["id"], "name": h["name"]} for h in heads.get(b["id"], [])]}
                    for b in boards]
     return templates.TemplateResponse(request, "cafe.html", {
-        "boards": boards, "boards_data": boards_data, "posts": posts, "notice": notice,
+        "boards": boards, "boards_data": boards_data, "saved": saved, "posts": posts, "notice": notice,
         "dry_run": config.dry_run(), "connected": naver.token_status() is not None,
         "max_images": MAX_IMAGES,
     })
@@ -68,9 +70,12 @@ def cafe_page(request: Request, notice: str = ""):
 def settings_page(request: Request, notice: str = ""):
     with get_conn() as conn:
         boards = conn.execute("SELECT * FROM cafe_boards ORDER BY id").fetchall()
+        saved = conn.execute(
+            "SELECT s.*, b.name AS board_name FROM saved_posts s "
+            "LEFT JOIN cafe_boards b ON b.id = s.board_id ORDER BY s.id DESC").fetchall()
     exp = naver.token_status()
     return templates.TemplateResponse(request, "cafe_settings.html", {
-        "boards": boards, "heads": _heads_by_board(), "notice": notice, "dry_run": config.dry_run(),
+        "boards": boards, "heads": _heads_by_board(), "saved": saved, "notice": notice, "dry_run": config.dry_run(),
         "has_keys": bool(config.naver_client_id() and config.naver_client_secret()),
         "connected": exp is not None,
         "expires": datetime.fromtimestamp(exp).strftime("%Y-%m-%d %H:%M") if exp else "",
@@ -134,6 +139,7 @@ def delete_board(board_id: int):
     with get_conn() as conn:
         conn.execute("DELETE FROM cafe_boards WHERE id = ?", (board_id,))
         conn.execute("DELETE FROM board_heads WHERE board_id = ?", (board_id,))
+        conn.execute("DELETE FROM saved_posts WHERE board_id = ?", (board_id,))
     return _back("/cafe/settings")
 
 
@@ -161,6 +167,27 @@ def delete_head(head_pk: int):
     with get_conn() as conn:
         conn.execute("DELETE FROM board_heads WHERE id = ?", (head_pk,))
     return _back("/cafe/settings")
+
+
+# ---------- 저장한 글 (내 템플릿) ----------
+@router.post("/cafe/saved")
+def save_post_template(name: str = Form(...), board_id: int = Form(...), head: str = Form(""),
+                       subject: str = Form(""), content: str = Form("")):
+    if not name.strip():
+        raise HTTPException(400, "이름을 입력해 주세요")
+    with get_conn() as conn:
+        if conn.execute("SELECT 1 FROM cafe_boards WHERE id = ?", (board_id,)).fetchone() is None:
+            raise HTTPException(404, "게시판을 찾을 수 없습니다")
+        conn.execute("INSERT INTO saved_posts (name, board_id, head_pk, subject, content) VALUES (?, ?, ?, ?, ?)",
+                     (name.strip(), board_id, head.strip(), subject, content))
+    return {"ok": True}
+
+
+@router.post("/cafe/saved/{saved_id}/delete")
+def delete_saved(saved_id: int):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM saved_posts WHERE id = ?", (saved_id,))
+    return _back("/cafe/settings", "저장한 글을 삭제했습니다")
 
 
 # ---------- 예약 글 ----------

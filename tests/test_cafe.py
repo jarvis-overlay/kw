@@ -342,3 +342,37 @@ def test_edit_post_changes_head(client):
     r = client.post("/cafe/posts/1/edit", data={"board_id": "1", "head": "2", "subject": "s",
                                                 "scheduled_at": "2099-01-01T09:00"})
     assert "말머리 부산" in r.text
+
+
+# ---------- 저장한 글 (내 템플릿) ----------
+def test_saved_post_template_roundtrip(client):
+    add_board(client)
+    add_head(client, name="서울", head_id="3")
+    r = client.post("/cafe/saved", data={"name": "헬멧 판매", "board_id": "1", "head": "1",
+                                         "subject": "AGV 헬멧 판매", "content": "S사이즈"})
+    assert r.json() == {"ok": True}
+    page = client.get("/cafe").text
+    assert "저장한 글 불러오기" in page and "헬멧 판매" in page and "SAVED" in page
+    assert "헬멧 판매" in client.get("/cafe/settings").text
+    r = client.post("/cafe/saved/1/delete")
+    assert "삭제했습니다" in r.text and "저장한 글이 없습니다" in r.text
+
+
+def test_saved_post_validation(client):
+    add_board(client)
+    assert client.post("/cafe/saved", data={"name": "  ", "board_id": "1"}).status_code == 400
+    assert client.post("/cafe/saved", data={"name": "x", "board_id": "99"}).status_code == 404
+
+
+def test_deleting_board_removes_saved_posts(client):
+    add_board(client)
+    client.post("/cafe/saved", data={"name": "x", "board_id": "1", "subject": "s"})
+    client.post("/cafe/boards/1/delete")
+    with get_conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM saved_posts").fetchone()[0] == 0
+
+
+def test_post_page_has_now_or_later_controls(client):
+    add_board(client)
+    page = client.get("/cafe").text
+    assert "지금 올리기" in page and "예약하기" in page and 'name="scheduled_at"' in page

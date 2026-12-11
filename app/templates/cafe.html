@@ -8,7 +8,13 @@
 {% if not connected %}<div class="banner err">네이버 계정이 연결되지 않았습니다. <a class="top-link" href="/cafe/settings">설정에서 연결하기</a></div>{% endif %}
 
 {% if boards %}
-<form class="card add" method="post" action="/cafe/posts" enctype="multipart/form-data">
+<form class="card add" method="post" action="/cafe/posts" enctype="multipart/form-data" id="postform">
+  {% if saved %}
+  <label class="lbl">저장한 글 불러오기</label>
+  <select id="saved"><option value="">선택 안 함</option>
+    {% for s in saved %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+  </select>
+  {% endif %}
   <label class="lbl">게시판</label>
   <select name="board_id" id="board" required>
     {% for b in boards %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
@@ -17,12 +23,21 @@
   <select name="head" id="head"><option value="">말머리 없음</option></select>
   <input name="subject" id="subject" placeholder="제목" required autocomplete="off">
   <textarea name="content" id="content" rows="7" placeholder="본문 (줄바꿈이 그대로 반영됩니다)"></textarea>
+  <button class="btn ghost small" type="button" id="savebtn">이 글 저장하기 (다음에 불러오기)</button>
   <label class="lbl">사진 (최대 {{ max_images }}장, jpg·png·gif)</label>
   <input type="file" name="images" accept="image/png,image/jpeg,image/gif" multiple>
-  <label class="lbl">게시 시각 (비우면 바로 올림)</label>
-  <input type="datetime-local" name="scheduled_at">
+
+  <label class="lbl">게시 시점</label>
+  <div class="seg">
+    <label><input type="radio" name="when" value="now" checked><span>지금 올리기</span></label>
+    <label><input type="radio" name="when" value="later"><span>예약하기</span></label>
+  </div>
+  <div id="whenbox" hidden class="add">
+    <input type="datetime-local" name="scheduled_at" id="sched">
+    <div class="actions" id="presets"></div>
+  </div>
   <label class="check"><input type="checkbox" name="public" value="1" checked> 전체 공개</label>
-  <button class="btn" type="submit">예약하기</button>
+  <button class="btn" type="submit" id="submitbtn">지금 올리기</button>
 </form>
 {% else %}
 <div class="card"><p class="meta">먼저 <a class="top-link" href="/cafe/settings">설정</a>에서 글을 올릴 게시판을 등록해 주세요.</p></div>
@@ -61,16 +76,17 @@
 {% block scripts %}
 <script>
 const BOARDS = {{ boards_data|tojson }};
-const boardSel = document.getElementById('board');
-const headSel = document.getElementById('head');
-const contentEl = document.getElementById('content');
+const SAVED = {{ saved|tojson }};
+const $ = id => document.getElementById(id);
+const boardSel = $('board'), headSel = $('head'), contentEl = $('content'), subjectEl = $('subject');
 let lastAuto = '';
+
 function applyBoard() {
   const b = BOARDS.find(x => String(x.id) === boardSel.value);
   headSel.length = 1;                       // '말머리 없음'만 남기고
   if (!b) return;
   b.heads.forEach(h => headSel.add(new Option(h.name, h.id)));
-  // 게시판 글 양식 자동 채우기 (직접 쓴 내용은 덮어쓰지 않음)
+  // 게시판 기본 양식 자동 채우기 (직접 쓴 내용은 덮어쓰지 않음)
   if (b.form_text && (!contentEl.value.trim() || contentEl.value === lastAuto)) {
     contentEl.value = b.form_text; lastAuto = b.form_text;
   } else if (!b.form_text && contentEl.value === lastAuto) {
@@ -78,5 +94,54 @@ function applyBoard() {
   }
 }
 if (boardSel) { boardSel.onchange = applyBoard; applyBoard(); }
+
+// ---- 저장한 글 불러오기 / 저장하기
+const savedSel = $('saved');
+if (savedSel) savedSel.onchange = () => {
+  const t = SAVED.find(x => String(x.id) === savedSel.value);
+  if (!t) return;
+  boardSel.value = String(t.board_id); applyBoard();
+  headSel.value = t.head_pk || '';
+  subjectEl.value = t.subject; contentEl.value = t.content; lastAuto = '';
+  toast('저장한 글을 불러왔습니다');
+};
+$('savebtn').onclick = async () => {
+  if (!subjectEl.value.trim() && !contentEl.value.trim()) { toast('저장할 내용이 없습니다'); return; }
+  const name = prompt('저장할 이름 (예: 헬멧 판매 기본)', subjectEl.value.trim().slice(0, 30));
+  if (!name || !name.trim()) return;
+  const body = new URLSearchParams({name, board_id: boardSel.value, head: headSel.value,
+                                    subject: subjectEl.value, content: contentEl.value});
+  const r = await fetch('/cafe/saved', {method: 'POST', body});
+  if (r.ok) location.href = '/cafe?notice=' + encodeURIComponent('글을 저장했습니다');
+  else toast('저장하지 못했습니다');
+};
+
+// ---- 게시 시점: 지금 / 예약
+const whenBox = $('whenbox'), sched = $('sched'), submitBtn = $('submitbtn');
+const pad = n => String(n).padStart(2, '0');
+const fmt = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function preset(label, d) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'btn small ghost'; b.textContent = label;
+  b.onclick = () => { sched.value = fmt(d); };
+  $('presets').appendChild(b);
+}
+(function buildPresets() {
+  const now = new Date();
+  const at = (days, h) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d; };
+  preset('1시간 뒤', new Date(now.getTime() + 3600e3));
+  if (at(0, 20) > now) preset('오늘 저녁 8시', at(0, 20));
+  preset('내일 오전 9시', at(1, 9));
+  preset('내일 저녁 8시', at(1, 20));
+})();
+function applyWhen() {
+  const later = document.querySelector('input[name=when]:checked').value === 'later';
+  whenBox.hidden = !later;
+  sched.required = later;
+  if (!later) sched.value = '';
+  submitBtn.textContent = later ? '예약하기' : '지금 올리기';
+}
+document.querySelectorAll('input[name=when]').forEach(r => r.onchange = applyWhen);
+applyWhen();
 </script>
 {% endblock %}

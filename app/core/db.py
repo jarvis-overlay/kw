@@ -63,6 +63,16 @@ def init_db() -> None:
             )"""
         )
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS saved_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                board_id INTEGER NOT NULL,
+                head_pk TEXT NOT NULL DEFAULT '',   -- board_heads.id
+                subject TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS cafe_posts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 board_id INTEGER NOT NULL,
