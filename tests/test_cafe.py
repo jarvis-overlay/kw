@@ -565,3 +565,44 @@ def test_daily_cap_postpones(client, monkeypatch):
     assert process_due_posts(datetime(2026, 1, 1, 10, 0), ok, lambda t, b: None) == 1
     assert process_due_posts(datetime(2026, 1, 1, 10, 1), ok, lambda t, b: None) == 0   # 상한
     assert process_due_posts(datetime(2026, 1, 2, 10, 0), ok, lambda t, b: None) == 1   # 다음 날
+
+
+# ---------- 불러온 저장글의 사진 재사용 ----------
+def test_post_from_loaded_saved_reuses_saved_images(client, tmp_path):
+    save_template(client, 10)
+    client.post("/cafe/boards/1/min_images", data={"min_images": "10"})
+    # 새 사진 없이, 불러온 저장글(saved_id=1)로 올린다 → 저장된 사진 10장이 복사되어 붙는다
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "불러온 글", "saved_id": "1"})
+    assert "예약했습니다" in r.text and "사진 10장" in r.text
+    assert len(list((tmp_path / "uploads").iterdir())) == 20          # 원본 10 + 복사본 10
+    client.post("/cafe/posts/1/delete")                                # 게시 글을 지워도 원본은 남는다
+    assert len(list((tmp_path / "uploads").iterdir())) == 10
+
+
+def test_new_files_override_saved_images(client):
+    save_template(client, 10)
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s", "saved_id": "1"}, files=jpg(2))
+    assert "사진 2장" in r.text
+
+
+def test_loaded_saved_without_enough_images_blocked(client):
+    save_template(client, 3)
+    client.post("/cafe/boards/1/min_images", data={"min_images": "10"})
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s", "saved_id": "1"})
+    assert "최소 10장 필요합니다 (지금 3장)" in r.text
+
+
+def test_unknown_saved_id_means_no_images(client):
+    add_board(client)
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s", "saved_id": "999"})
+    assert "예약했습니다" in r.text
+    with get_conn() as c:
+        assert c.execute("SELECT images FROM cafe_posts").fetchone()[0] == "[]"
+
+
+def test_save_template_from_loaded_saved_copies_images(client, tmp_path):
+    save_template(client, 4)
+    r = client.post("/cafe/saved", data={"name": "복제", "board_id": "1", "subject": "s", "saved_id": "1"})
+    assert r.json() == {"ok": True}
+    assert client.get("/cafe").text.count("사진 4장") >= 2
+    assert len(list((tmp_path / "uploads").iterdir())) == 8

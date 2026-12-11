@@ -185,7 +185,7 @@ def _get_saved(saved_id: int):
 
 @router.post("/cafe/saved")
 async def save_post_template(name: str = Form(...), board_id: int = Form(...), head: str = Form(""),
-                             subject: str = Form(""), content: str = Form(""),
+                             subject: str = Form(""), content: str = Form(""), saved_id: str = Form(""),
                              images: List[UploadFile] = File(default=[])):
     if not name.strip():
         raise HTTPException(400, "이름을 입력해 주세요")
@@ -195,8 +195,10 @@ async def save_post_template(name: str = Form(...), board_id: int = Form(...), h
     files = [f for f in images if f.filename]
     if len(files) > imgs.max_images():
         raise HTTPException(400, f"사진은 최대 {imgs.max_images()}장까지 올릴 수 있습니다")
+    reuse = [] if files else _saved_image_names(saved_id)
     try:
-        names = imgs.store_uploads([(f.filename, await f.read()) for f in files])
+        names = imgs.copy_images(reuse) if reuse else imgs.store_uploads(
+            [(f.filename, await f.read()) for f in files])
     except imgs.ImageError as e:
         raise HTTPException(400, str(e))
     with get_conn() as conn:
@@ -289,7 +291,7 @@ def _normalize_time(value: str):
 @router.post("/cafe/posts")
 async def create_post(board_id: int = Form(...), subject: str = Form(...), content: str = Form(""),
                       scheduled_at: str = Form(""), public: str = Form(""), head: str = Form(""),
-                      images: List[UploadFile] = File(default=[])):
+                      saved_id: str = Form(""), images: List[UploadFile] = File(default=[])):
     with get_conn() as conn:
         board = conn.execute("SELECT id FROM cafe_boards WHERE id = ?", (board_id,)).fetchone()
     when = _normalize_time(scheduled_at)
@@ -299,13 +301,17 @@ async def create_post(board_id: int = Form(...), subject: str = Form(...), conte
         return _back("/cafe", "게시 시각 형식이 올바르지 않습니다")
 
     files = [f for f in images if f.filename]
+    # 새로 고른 사진이 없으면, 불러온 저장글의 저장된 사진을 쓴다
+    reuse = [] if files else _saved_image_names(saved_id)
+    have = len(files) or len(reuse)
     min_needed = _min_images(board_id)
-    if len(files) > imgs.max_images():
+    if have > imgs.max_images():
         return _back("/cafe", f"사진은 최대 {imgs.max_images()}장까지 올릴 수 있습니다")
-    if len(files) < min_needed:
-        return _back("/cafe", f"이 게시판은 사진이 최소 {min_needed}장 필요합니다 (지금 {len(files)}장)")
+    if have < min_needed:
+        return _back("/cafe", f"이 게시판은 사진이 최소 {min_needed}장 필요합니다 (지금 {have}장)")
     try:
-        names = imgs.store_uploads([(f.filename, await f.read()) for f in files])
+        names = imgs.copy_images(reuse) if reuse else imgs.store_uploads(
+            [(f.filename, await f.read()) for f in files])
     except imgs.ImageError as e:
         return _back("/cafe", str(e))
 
@@ -319,6 +325,15 @@ async def create_post(board_id: int = Form(...), subject: str = Form(...), conte
              h["head_id"], h["name"], h["prefix_title"]),
         )
     return _back("/cafe", "예약했습니다")
+
+
+def _saved_image_names(saved_id: str) -> list:
+    """불러온 저장글(saved_id)의 사진 파일 이름들. 없으면 빈 목록."""
+    if not saved_id.strip().isdigit():
+        return []
+    with get_conn() as conn:
+        row = conn.execute("SELECT images FROM saved_posts WHERE id = ?", (int(saved_id),)).fetchone()
+    return json.loads(row["images"]) if row else []
 
 
 def _min_images(board_id: int) -> int:

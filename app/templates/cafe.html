@@ -15,6 +15,7 @@
     {% for s in saved %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
   </select>
   {% endif %}
+  <input type="hidden" name="saved_id" id="savedid" value="">
   <label class="lbl">게시판</label>
   <select name="board_id" id="board" required>
     {% for b in boards %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
@@ -25,7 +26,8 @@
   <textarea name="content" id="content" rows="7" placeholder="본문 (줄바꿈이 그대로 반영됩니다)"></textarea>
   <button class="btn ghost small" type="button" id="savebtn">이 글 저장하기 (사진 포함 · 자동 게시용)</button>
   <label class="lbl" id="imghint">사진 (최대 {{ max_images }}장, jpg·png·gif)</label>
-  <input type="file" name="images" accept="image/png,image/jpeg,image/gif" multiple>
+  <input type="file" name="images" accept="image/png,image/jpeg,image/gif" multiple id="imgfile">
+  <div class="banner" id="imgnote" hidden></div>
 
   <label class="lbl">게시 시점</label>
   <div class="seg">
@@ -133,14 +135,28 @@ function applyBoard() {
 if (boardSel) { boardSel.onchange = applyBoard; applyBoard(); }
 
 // ---- 저장한 글 불러오기 / 저장하기
-const savedSel = $('saved');
+const savedSel = $('saved'), savedId = $('savedid'), imgFile = $('imgfile'), imgNote = $('imgnote');
+function updateImgNote() {
+  const t = SAVED.find(x => String(x.id) === savedId.value);
+  if (imgFile.files.length) {
+    imgNote.hidden = false;
+    imgNote.textContent = '새로 고른 사진 ' + imgFile.files.length + '장으로 올립니다.';
+  } else if (t && t.image_count) {
+    imgNote.hidden = false;
+    imgNote.textContent = '저장된 사진 ' + t.image_count + '장이 함께 올라갑니다. (다른 사진으로 올리려면 위에서 새로 고르세요)';
+  } else {
+    imgNote.hidden = true;
+  }
+}
+imgFile.onchange = updateImgNote;
 if (savedSel) savedSel.onchange = () => {
   const t = SAVED.find(x => String(x.id) === savedSel.value);
-  if (!t) return;
+  if (!t) { savedId.value = ''; updateImgNote(); return; }
   boardSel.value = String(t.board_id); applyBoard();
   headSel.value = t.head_pk || '';
   subjectEl.value = t.subject; contentEl.value = t.content; lastAuto = '';
-  toast('저장한 글을 불러왔습니다');
+  savedId.value = String(t.id); updateImgNote();
+  toast('저장한 글을 불러왔습니다 (사진 ' + t.image_count + '장 포함)');
 };
 $('savebtn').onclick = async () => {
   if (!subjectEl.value.trim() && !contentEl.value.trim()) { toast('저장할 내용이 없습니다'); return; }
@@ -149,6 +165,7 @@ $('savebtn').onclick = async () => {
   const body = new FormData();
   body.append('name', name); body.append('board_id', boardSel.value); body.append('head', headSel.value);
   body.append('subject', subjectEl.value); body.append('content', contentEl.value);
+  body.append('saved_id', savedId.value);
   const files = document.querySelector('#postform input[type=file]').files;
   for (const f of files) body.append('images', f);
   toast('저장하는 중...');
