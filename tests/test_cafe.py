@@ -389,7 +389,7 @@ def test_min_images_blocks_post(client, tmp_path):
     assert "최소 10장 필요합니다 (지금 3장)" in r.text
     assert not (tmp_path / "uploads").exists() or list((tmp_path / "uploads").iterdir()) == []
     r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s"}, files=jpg(10))
-    assert "예약했습니다" in r.text and "사진 10장" in r.text
+    assert "바로 올리기를 요청했습니다" in r.text and "사진 10장" in r.text
 
 
 def test_twenty_images_allowed(client):
@@ -573,7 +573,7 @@ def test_post_from_loaded_saved_reuses_saved_images(client, tmp_path):
     client.post("/cafe/boards/1/min_images", data={"min_images": "10"})
     # 새 사진 없이, 불러온 저장글(saved_id=1)로 올린다 → 저장된 사진 10장이 복사되어 붙는다
     r = client.post("/cafe/posts", data={"board_id": "1", "subject": "불러온 글", "saved_id": "1"})
-    assert "예약했습니다" in r.text and "사진 10장" in r.text
+    assert "바로 올리기를 요청했습니다" in r.text and "사진 10장" in r.text
     assert len(list((tmp_path / "uploads").iterdir())) == 20          # 원본 10 + 복사본 10
     client.post("/cafe/posts/1/delete")                                # 게시 글을 지워도 원본은 남는다
     assert len(list((tmp_path / "uploads").iterdir())) == 10
@@ -595,7 +595,7 @@ def test_loaded_saved_without_enough_images_blocked(client):
 def test_unknown_saved_id_means_no_images(client):
     add_board(client)
     r = client.post("/cafe/posts", data={"board_id": "1", "subject": "s", "saved_id": "999"})
-    assert "예약했습니다" in r.text
+    assert "바로 올리기를 요청했습니다" in r.text
     with get_conn() as c:
         assert c.execute("SELECT images FROM cafe_posts").fetchone()[0] == "[]"
 
@@ -606,3 +606,25 @@ def test_save_template_from_loaded_saved_copies_images(client, tmp_path):
     assert r.json() == {"ok": True}
     assert client.get("/cafe").text.count("사진 4장") >= 2
     assert len(list((tmp_path / "uploads").iterdir())) == 8
+
+
+# ---------- 바로 올리기 안내·목록 자동 갱신 ----------
+def test_now_vs_scheduled_messages(client):
+    add_board(client)
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "바로"})
+    assert "바로 올리기를 요청했습니다" in r.text and "30초 안에" in r.text
+    r = client.post("/cafe/posts", data={"board_id": "1", "subject": "예약", "scheduled_at": "2099-01-01T09:00"})
+    assert "예약했습니다" in r.text and "바로 올리기를 요청했습니다" not in r.text.split("<h2")[0].split("banner")[-1]
+
+
+def test_list_polls_only_when_pending(client):
+    add_board(client)
+    assert "pollList" not in client.get("/cafe").text            # 대기 글이 없으면 갱신 스크립트 없음
+    client.post("/cafe/posts", data={"board_id": "1", "subject": "대기", "scheduled_at": "2099-01-01T09:00"})
+    page = client.get("/cafe").text
+    assert "pollList" in page and 'id="postlist"' in page
+
+
+def test_run_saved_now_message(client):
+    save_template(client, 1)
+    assert "30초 안에 올라갑니다" in client.post("/cafe/saved/1/run").text

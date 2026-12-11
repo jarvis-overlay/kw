@@ -60,6 +60,7 @@ def cafe_page(request: Request, notice: str = ""):
         "boards": boards, "boards_data": boards_data, "saved": saved, "posts": posts, "notice": notice,
         "dry_run": config.dry_run(), "connected": naver.token_status() is not None,
         "max_images": imgs.max_images(), "max_per_day": max_posts_per_day(),
+        "has_pending": any(p["status"] in ("pending", "posting") for p in posts),
     })
 
 
@@ -264,7 +265,7 @@ def run_saved_now(saved_id: int):
         create_post_from_saved(saved, datetime.now())
     except Exception as e:
         return _back("/cafe", f"올리지 못했습니다: {e}")
-    return _back("/cafe", "지금 한 번 올리도록 예약했습니다")
+    return _back("/cafe", "지금 한 번 올리기를 요청했습니다 — 30초 안에 올라갑니다. 아래 목록에서 결과를 확인하세요")
 
 
 @router.post("/cafe/saved/{saved_id}/delete")
@@ -324,6 +325,8 @@ async def create_post(board_id: int = Form(...), subject: str = Form(...), conte
              1 if public else 0, when, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
              h["head_id"], h["name"], h["prefix_title"]),
         )
+    if not scheduled_at.strip():
+        return _back("/cafe", "바로 올리기를 요청했습니다 — 30초 안에 올라갑니다. 아래 목록에서 결과를 확인하세요")
     return _back("/cafe", "예약했습니다")
 
 

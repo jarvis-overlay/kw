@@ -81,6 +81,7 @@
 {% else %}<p class="empty">저장한 글이 없습니다.<br>위에서 글과 사진을 채우고 "이 글 저장하기"를 누르세요.</p>{% endfor %}
 
 <h2 class="sec">예약·게시 목록</h2>
+<div id="postlist">
 {% for p in posts %}
 <article class="card">
   <div class="row">
@@ -109,9 +110,24 @@
 {% else %}
 <p class="empty">예약된 글이 없습니다.</p>
 {% endfor %}
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
+{% if has_pending %}
+// 처리 중인 글이 있으면 목록만 5초마다 갱신 (입력 중인 폼은 건드리지 않음)
+(function pollList() {
+  const timer = setInterval(async () => {
+    try {
+      const html = await (await fetch('/cafe')).text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const fresh = doc.getElementById('postlist');
+      if (fresh) document.getElementById('postlist').innerHTML = fresh.innerHTML;
+      if (!/예약됨|게시 중/.test(fresh ? fresh.textContent : '')) clearInterval(timer);
+    } catch (e) {}
+  }, 5000);
+})();
+{% endif %}
 const BOARDS = {{ boards_data|tojson }};
 const SAVED = {{ saved|tojson }};
 const $ = id => document.getElementById(id);
