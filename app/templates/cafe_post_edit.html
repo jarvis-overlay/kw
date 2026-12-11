@@ -6,6 +6,11 @@
   <select name="board_id" required>
     {% for b in boards %}<option value="{{ b.id }}" {{ 'selected' if b.id == post.board_id }}>{{ b.name }}</option>{% endfor %}
   </select>
+  <select name="head">
+    <option value="">말머리 없음</option>
+    {% for h in heads %}<option value="{{ h.id }}" {{ 'selected' if h.head_id == post.head_id and h.name == post.head_name }}>{{ h.name }}</option>{% endfor %}
+  </select>
+  <p class="meta">게시판을 바꾸면 말머리는 선택 해제됩니다.</p>
   <input name="subject" value="{{ post.subject }}" required autocomplete="off">
   <textarea name="content" rows="8">{{ post.content }}</textarea>
   <label class="lbl">게시 시각</label>

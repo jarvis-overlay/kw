@@ -189,7 +189,7 @@ def test_process_due_posts_success_and_single_per_tick(client):
     make_post(client)
     client.post("/cafe/posts", data={"board_id": "1", "subject": "두번째", "scheduled_at": "2020-01-01T09:01"})
     sent, notes = [], []
-    poster = lambda club, menu, subj, html, files, pub: sent.append((club, menu, subj, html, pub)) or "https://cafe.naver.com/x/9"
+    poster = lambda club, menu, subj, html, files, pub, head: sent.append((club, menu, subj, html, pub)) or "https://cafe.naver.com/x/9"
     assert process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: notes.append(t)) == 1
     assert sent == [("100", "5", "판매합니다", "줄1<br>줄2", True)] and notes == ["카페 게시 완료"]
     assert process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: None) == 1  # 다음 주기에 두 번째
@@ -241,3 +241,113 @@ def test_templates_crud(client):
     page = client.get("/cafe").text
     assert "양식 불러오기" in page and '"id": 1' in page  # 양식 데이터는 JSON(\uXXXX)으로 들어간다
     assert "고유양식명" not in client.post("/cafe/templates/1/delete").text
+
+
+# ---------- 말머리·게시판 양식 ----------
+def add_head(client, board=1, name="서울", head_id="3", prefix=""):
+    data = {"name": name, "head_id": head_id}
+    if prefix:
+        data["prefix_title"] = "1"
+    return client.post(f"/cafe/boards/{board}/heads", data=data)
+
+
+def test_head_crud_and_validation(client):
+    add_board(client)
+    r = add_head(client)
+    assert "서울" in r.text and "말머리를 추가했습니다" in r.text
+    assert "확인해 주세요" in add_head(client, head_id="abc").text
+    assert client.post("/cafe/heads/1/delete").status_code == 200
+    assert client.post("/cafe/boards/99/heads", data={"name": "x", "head_id": "1"}).status_code == 404
+
+
+def test_board_form_text_saved_and_exposed_to_page(client):
+    client.post("/cafe/boards", data={"name": "장터", "url": "https://cafe.naver.com/f-e/cafes/1/menus/2",
+                                      "form_text": "1. 판매지역:\n2. 가격:"})
+    add_head(client)
+    page = client.get("/cafe").text
+    assert "BOARDS" in page and "\\ud310\\ub9e4\\uc9c0\\uc5ed" in page  # '판매지역' 이 JSON 에 들어감
+    assert "말머리" in page
+    r = client.post("/cafe/boards/1/form", data={"form_text": "새 양식"})
+    assert "저장했습니다" in r.text
+
+
+def test_post_with_head_sends_head_id_and_prefix(client):
+    add_board(client)
+    add_head(client, name="서울", head_id="7", prefix="1")
+    client.post("/cafe/posts", data={"board_id": "1", "head": "1", "subject": "윈터테스트 판매",
+                                     "scheduled_at": "2020-01-01T09:00", "public": "1"})
+    assert "말머리 서울" in client.get("/cafe").text
+    seen = []
+    poster = lambda club, menu, subj, html, files, pub, head: seen.append((subj, head)) or "https://cafe.naver.com/x/1"
+    process_due_posts(datetime(2026, 1, 1), poster, lambda t, b: None)
+    assert seen == [("[서울] 윈터테스트 판매", "7")]
+
+
+def test_head_without_prefix_keeps_subject(client):
+    add_board(client)
+    add_head(client, name="서울", head_id="7")
+    client.post("/cafe/posts", data={"board_id": "1", "head": "1", "subject": "그대로",
+                                     "scheduled_at": "2020-01-01T09:00"})
+    seen = []
+    process_due_posts(datetime(2026, 1, 1),
+                      lambda c, m, s, h, f, p, hd: seen.append((s, hd)) or "u", lambda t, b: None)
+    assert seen == [("그대로", "7")]
+
+
+def test_prefix_not_duplicated_if_already_in_title(client):
+    add_board(client)
+    add_head(client, name="서울", head_id="7", prefix="1")
+    client.post("/cafe/posts", data={"board_id": "1", "head": "1", "subject": "[서울] 이미 있음",
+                                     "scheduled_at": "2020-01-01T09:00"})
+    seen = []
+    process_due_posts(datetime(2026, 1, 1), lambda c, m, s, h, f, p, hd: seen.append(s) or "u", lambda t, b: None)
+    assert seen == ["[서울] 이미 있음"]
+
+
+def test_head_from_other_board_is_ignored(client):
+    add_board(client)
+    client.post("/cafe/boards", data={"name": "다른", "url": "https://cafe.naver.com/f-e/cafes/9/menus/9"})
+    add_head(client, board=2, name="부산", head_id="8")
+    client.post("/cafe/posts", data={"board_id": "1", "head": "1", "subject": "s",
+                                     "scheduled_at": "2020-01-01T09:00"})
+    seen = []
+    process_due_posts(datetime(2026, 1, 1), lambda c, m, s, h, f, p, hd: seen.append(hd) or "u", lambda t, b: None)
+    assert seen == [""]
+
+
+def test_real_request_includes_headid(client, monkeypatch):
+    monkeypatch.setenv("DRY_RUN", "0")
+    naver._save_token({"access_token": "AT", "refresh_token": "RT", "expires_in": 3600})
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"message": {"result": {"articleUrl": "u"}}}
+    seen = {}
+    monkeypatch.setattr(naver.requests, "post", lambda url, **kw: seen.update(kw) or Resp())
+    naver.post_article("1", "2", "s", "c", [], head_id="7")
+    assert ("headid", (None, "7")) in seen["files"]
+    seen.clear()
+    naver.post_article("1", "2", "s", "c", [])
+    assert not any(k == "headid" for k, _ in seen["files"])
+
+
+def test_deleting_board_removes_heads(client):
+    add_board(client)
+    add_head(client)
+    client.post("/cafe/boards/1/delete")
+    with get_conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM board_heads").fetchone()[0] == 0
+
+
+def test_edit_post_changes_head(client):
+    add_board(client)
+    add_head(client, name="서울", head_id="3")
+    add_head(client, name="부산", head_id="4")
+    client.post("/cafe/posts", data={"board_id": "1", "head": "1", "subject": "s",
+                                     "scheduled_at": "2099-01-01T09:00"})
+    page = client.get("/cafe/posts/1/edit").text
+    assert "서울" in page and "부산" in page
+    r = client.post("/cafe/posts/1/edit", data={"board_id": "1", "head": "2", "subject": "s",
+                                                "scheduled_at": "2099-01-01T09:00"})
+    assert "말머리 부산" in r.text

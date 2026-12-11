@@ -31,6 +31,7 @@
 <form class="card add" method="post" action="/cafe/boards">
   <input name="name" placeholder="이름 (예: 중고거래 게시판)" required autocomplete="off">
   <input name="url" placeholder="게시판 주소를 붙여넣기" autocomplete="off">
+  <textarea name="form_text" rows="4" placeholder="이 게시판의 글 양식 (선택) — 카페 글쓰기 화면의 양식 본문을 복사해 붙여넣기"></textarea>
   <details>
     <summary>주소로 안 될 때 숫자 직접 입력</summary>
     <div class="add" style="margin-top:10px">
@@ -41,10 +42,38 @@
   <button class="btn" type="submit">게시판 등록</button>
 </form>
 {% for b in boards %}
-<article class="card"><div class="row">
-  <div><h3>{{ b.name }}</h3><div class="meta">카페 {{ b.club_id }} / 게시판 {{ b.menu_id }}</div></div>
-  <form method="post" action="/cafe/boards/{{ b.id }}/delete" onsubmit="return confirm('게시판을 삭제할까요?')"><button class="btn small danger" type="submit">삭제</button></form>
-</div></article>
+<article class="card">
+  <div class="row">
+    <div><h3>{{ b.name }}</h3><div class="meta">카페 {{ b.club_id }} / 게시판 {{ b.menu_id }}</div></div>
+    <form method="post" action="/cafe/boards/{{ b.id }}/delete" onsubmit="return confirm('게시판과 말머리를 삭제할까요?')"><button class="btn small danger" type="submit">삭제</button></form>
+  </div>
+
+  <div class="meta" style="margin:12px 0 6px">말머리</div>
+  <div class="actions">
+    {% for h in heads.get(b.id, []) %}
+    <form method="post" action="/cafe/heads/{{ h.id }}/delete" onsubmit="return confirm('말머리 {{ h.name }} 을(를) 삭제할까요?')">
+      <button class="btn small ghost" type="submit" title="번호 {{ h.head_id }}">{{ h.name }}{% if h.prefix_title %} [제목]{% endif %} ✕</button>
+    </form>
+    {% else %}<span class="meta">등록된 말머리가 없습니다.</span>{% endfor %}
+  </div>
+  <details style="margin-top:10px">
+    <summary>말머리 추가</summary>
+    <form class="add" method="post" action="/cafe/boards/{{ b.id }}/heads" style="margin-top:10px">
+      <input name="name" placeholder="말머리 이름 (예: 서울)" required autocomplete="off">
+      <input name="head_id" placeholder="말머리 번호 (숫자)" inputmode="numeric" required>
+      <label class="check"><input type="checkbox" name="prefix_title" value="1"> 제목 앞에도 [이름] 붙이기</label>
+      <button class="btn small" type="submit">말머리 추가</button>
+    </form>
+  </details>
+
+  <details style="margin-top:10px">
+    <summary>글 양식 {{ '(저장됨)' if b.form_text else '(없음)' }}</summary>
+    <form class="add" method="post" action="/cafe/boards/{{ b.id }}/form" style="margin-top:10px">
+      <textarea name="form_text" rows="8">{{ b.form_text }}</textarea>
+      <button class="btn small" type="submit">양식 저장</button>
+    </form>
+  </details>
+</article>
 {% else %}<p class="empty">등록된 게시판이 없습니다.</p>{% endfor %}
 
 <h2 class="sec">글 양식</h2>

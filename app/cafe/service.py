@@ -45,8 +45,12 @@ def process_due_posts(now: Optional[datetime] = None,
         if row["club_id"] is None:
             raise naver.NaverError("등록된 게시판이 삭제되었습니다")
         files = [Path(config.upload_dir()) / n for n in json.loads(row["images"])]
-        result = poster(row["club_id"], row["menu_id"], row["subject"], to_html(row["content"]),
-                        files, bool(row["public"]))
+        subject = row["subject"]
+        tag = f"[{row['head_name']}]"
+        if row["head_prefix"] and row["head_name"] and not subject.startswith(tag):
+            subject = f"{tag} {subject}"
+        result = poster(row["club_id"], row["menu_id"], subject, to_html(row["content"]),
+                        files, bool(row["public"]), row["head_id"])
         if result == naver.DRY_RUN_RESULT:
             status = "dryrun"
     except Exception as e:  # 네트워크·인증·파일 문제 모두 기록

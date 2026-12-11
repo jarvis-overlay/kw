@@ -97,11 +97,11 @@ def get_access_token(now: Optional[float] = None) -> str:
 
 
 def post_article(club_id: str, menu_id: str, subject: str, content_html: str,
-                 image_paths: List[Path], public: bool = True) -> str:
+                 image_paths: List[Path], public: bool = True, head_id: str = "") -> str:
     """카페에 글을 올리고 글 주소를 돌려준다. DRY_RUN=1 이면 아무것도 보내지 않는다."""
     if config.dry_run():
-        log.info("[DRY_RUN] cafe post: club=%s menu=%s subject=%s images=%d",
-                 club_id, menu_id, subject, len(image_paths))
+        log.info("[DRY_RUN] cafe post: club=%s menu=%s head=%s subject=%s images=%d",
+                 club_id, menu_id, head_id, subject, len(image_paths))
         return DRY_RUN_RESULT
 
     token = get_access_token()
@@ -114,6 +114,8 @@ def post_article(club_id: str, menu_id: str, subject: str, content_html: str,
         ("openyn", (None, flag)),
         ("searchopen", (None, flag)),
     ]
+    if head_id:
+        parts.append(("headid", (None, str(head_id))))  # 말머리 (확인 필요: 실제 호출로 검증)
     handles = []
     try:
         for p in image_paths:

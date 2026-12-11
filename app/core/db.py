@@ -54,6 +54,15 @@ def init_db() -> None:
             )"""
         )
         conn.execute(
+            """CREATE TABLE IF NOT EXISTS board_heads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                board_id INTEGER NOT NULL,
+                name TEXT NOT NULL,                 -- 말머리 이름 (예: 서울)
+                head_id TEXT NOT NULL,              -- 네이버 말머리 번호 (headid)
+                prefix_title INTEGER NOT NULL DEFAULT 0  -- 제목 앞에 [이름] 붙이기
+            )"""
+        )
+        conn.execute(
             """CREATE TABLE IF NOT EXISTS post_templates (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -87,3 +96,7 @@ def init_db() -> None:
         # 기존 DB 호환을 위한 컬럼 추가
         _add_column(conn, "notes", "pinned", "INTEGER NOT NULL DEFAULT 0")
         _add_column(conn, "schedules", "repeat_rule", "TEXT NOT NULL DEFAULT 'none'")
+        _add_column(conn, "cafe_boards", "form_text", "TEXT NOT NULL DEFAULT ''")
+        _add_column(conn, "cafe_posts", "head_id", "TEXT NOT NULL DEFAULT ''")
+        _add_column(conn, "cafe_posts", "head_name", "TEXT NOT NULL DEFAULT ''")
+        _add_column(conn, "cafe_posts", "head_prefix", "INTEGER NOT NULL DEFAULT 0")
