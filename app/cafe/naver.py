@@ -106,6 +106,10 @@ def post_article(club_id: str, menu_id: str, subject: str, content_html: str,
 
     token = get_access_token()
     flag = "true" if public else "false"
+    if image_paths and config.images_after_text():
+        # 첨부 사진은 따로 위치를 정하지 않으면 본문 맨 위에 붙는다.
+        # 본문 안에 <img src='#N' /> (N = 몇 번째 사진, 0부터)를 넣으면 그 자리에 놓인다 → 글 뒤에 차례로 둔다.
+        content_html += "<br><br>" + "<br>".join(f"<img src='#{i}' />" for i in range(len(image_paths)))
     # 모든 필드를 multipart 로 보낸다. 제목·본문은 퍼센트 인코딩, 본문의 " 는 ' 로 바꾼다
     # (큰따옴표가 403/999 오류를 일으킨 사례가 보고됨)
     parts = [

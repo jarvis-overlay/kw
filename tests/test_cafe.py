@@ -135,6 +135,38 @@ def test_post_article_real_request_shape(client, monkeypatch, tmp_path):
     assert parts["subject"][1] == "%ED%95%9C%EA%B8%80%20%EC%A0%9C%EB%AA%A9"
     assert "%22" not in parts["content"][1] and parts["openyn"][1] == "false"
     assert [k for k, _ in seen["kw"]["files"]].count("image") == 1
+    # 사진은 본문 뒤에 놓이도록 <img src='#0' /> 가 본문 끝에 붙는다
+    from urllib.parse import unquote
+    body = unquote(parts["content"][1])
+    assert body.startswith("본문 '따옴표'") and body.endswith("<img src='#0' />")
+
+
+def test_post_article_places_all_images_after_text_in_order(client, monkeypatch, tmp_path):
+    from urllib.parse import unquote
+    monkeypatch.setenv("DRY_RUN", "0")
+    naver._save_token({"access_token": "AT", "refresh_token": "RT", "expires_in": 3600})
+    imgs = []
+    for i in range(3):
+        p = tmp_path / f"{i}.jpg"
+        p.write_bytes(b"\xff\xd8\xff")
+        imgs.append(p)
+    seen = {}
+
+    class Resp:
+        status_code = 200
+        text = "ok"
+        def json(self):
+            return {"message": {"result": {"articleUrl": "u"}}}
+    monkeypatch.setattr(naver.requests, "post", lambda url, **kw: seen.update(kw=kw) or Resp())
+    naver.post_article("1", "2", "s", "글", imgs)
+    body = unquote(dict((k, v) for k, v in seen["kw"]["files"] if k == "content")["content"][1])
+    assert body.index("글") < body.index("#0") < body.index("#1") < body.index("#2")
+    # 끄면 네이버 기본 동작(본문 그대로)
+    monkeypatch.setenv("IMAGES_AFTER_TEXT", "0")
+    naver.post_article("1", "2", "s", "글", imgs)
+    body = unquote(dict((k, v) for k, v in seen["kw"]["files"] if k == "content")["content"][1])
+    assert "<img" not in body
+
 
 
 def test_post_article_http_error(client, monkeypatch):

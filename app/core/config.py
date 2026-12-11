@@ -24,6 +24,11 @@ def dry_run() -> bool:
     return os.environ.get("DRY_RUN", "1") == "1"
 
 
+def images_after_text() -> bool:
+    """1(기본)이면 사진을 본문 글 뒤에 둔다. 0이면 네이버 기본 동작(사진이 맨 위)."""
+    return os.environ.get("IMAGES_AFTER_TEXT", "1") == "1"
+
+
 def naver_client_id() -> str:
     return os.environ.get("NAVER_CLIENT_ID", "")
 
