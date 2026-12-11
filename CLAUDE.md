@@ -10,7 +10,7 @@
 - 기술 스택 후보: Python, FastAPI, SQLite, APScheduler, Playwright 또는 네이버 카페 공식 API (확인 필요: 최종 확정)
 
 ## 3. 시험·검사 명령
-- `.venv\Scripts\python -m pytest` (임시 SQLite 사용, 현재 10개 통과)
+- `.venv\Scripts\python -m pytest` (임시 SQLite 사용, 현재 19개 통과)
 - 안전 실행 규칙: 시험은 임시 SQLite 파일만 사용하고, 네이버 카페·AI API는 mock으로 대체한다.
   카페 게시 기능은 `DRY_RUN=1`이면 실제 게시 없이 로그만 남긴다. 개발·시험 중 기본값은 DRY_RUN=1.
 - 실제 카페 게시/실제 AI 호출을 하는 시험은 없음. 필요하면 사용자 승인 후 수동 1회.
@@ -27,7 +27,7 @@
 
 ## 5. 영역 지도 (초기 구조 예정)
 - 메모: app/notes
-- 스케줄(일정·주기 확인): app/schedule, 웹 푸시: app/notify, 서비스워커: app/static/sw.js
+- 스케줄(일정·주기 확인): app/schedule, 웹 푸시: app/notify, 서비스워커·스타일: app/static/, 화면 틀: app/templates/base.html
 - AI 프리셋: app/ai_presets (사용할 AI: 확인 필요)
 - 카페 자동 게시: app/cafe (양식·사진·예약·게시 실행)
 - 공통(설정·DB·스케줄러): app/core

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}Personal Hub{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main class="app">
+  <header class="top">
+    <h1>{% block heading %}{% endblock %}</h1>
+    <span class="sub">{% block sub %}{% endblock %}</span>
+  </header>
+  {% block content %}{% endblock %}
+</main>
+
+<nav class="tabs">
+  <div class="inner">
+    <a href="/" class="{{ 'active' if request.url.path == '/' }}">
+      <svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h7M9 17h5"/></svg>메모
+    </a>
+    <a href="/schedule" class="{{ 'active' if request.url.path.startswith('/schedule') }}">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2"/><path d="M5 4 3 6M19 4l2 2"/></svg>스케줄
+    </a>
+  </div>
+</nav>
+<div class="toast" id="toast"></div>
+<script>
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(window._tt);window._tt=setTimeout(()=>t.classList.remove('show'),2600);}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

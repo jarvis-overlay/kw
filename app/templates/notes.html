@@ -1,36 +1,36 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>메모</title>
-<style>
-body{font-family:system-ui,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
-form.add{display:grid;gap:.5rem;margin-bottom:2rem}
-input,textarea,button{font:inherit;padding:.5rem}
-.note{border:1px solid #ccc;border-radius:8px;padding:.75rem 1rem;margin-bottom:.75rem}
-.note h3{margin:0 0 .25rem}
-.note pre{white-space:pre-wrap;margin:.25rem 0;font:inherit}
-.meta{color:#777;font-size:.8rem}
-</style>
-</head>
-<body>
-<nav><a href="/"><b>메모</b></a> <a href="/schedule">스케줄</a></nav>
-<h1>메모</h1>
-<form class="add" method="post" action="/notes">
-  <input name="title" placeholder="제목" required>
-  <textarea name="body" rows="3" placeholder="내용"></textarea>
-  <button type="submit">추가</button>
+{% extends "base.html" %}
+{% block title %}메모{% endblock %}
+{% block heading %}메모{% endblock %}
+{% block sub %}{{ notes|length }}개{% endblock %}
+{% block content %}
+<form class="card add" method="post" action="/notes">
+  <input name="title" placeholder="제목" required autocomplete="off">
+  <textarea name="body" placeholder="내용 (선택)"></textarea>
+  <button class="btn" type="submit">메모 추가</button>
 </form>
+
+<form class="search" method="get" action="/">
+  <input type="text" name="q" value="{{ q }}" placeholder="메모 검색" autocomplete="off">
+  <button class="btn ghost" type="submit">검색</button>
+</form>
+
 {% for n in notes %}
-<div class="note">
-  <h3>{{ n.title }}</h3>
-  <pre>{{ n.body }}</pre>
-  <div class="meta">{{ n.created_at }}</div>
-  <form method="post" action="/notes/{{ n.id }}/delete"><button type="submit">삭제</button></form>
-</div>
+<article class="card">
+  <h3>{% if n.pinned %}<span class="pin">📌 고정</span>{% endif %}{{ n.title }}</h3>
+  {% if n.body %}<div class="body">{{ n.body }}</div>{% endif %}
+  <div class="row">
+    <span class="meta">{{ n.created_at }}</span>
+    <div class="actions">
+      <form method="post" action="/notes/{{ n.id }}/pin"><button class="btn small ghost" type="submit">{{ '고정 해제' if n.pinned else '고정' }}</button></form>
+      <a class="btn small ghost" href="/notes/{{ n.id }}/edit">수정</a>
+      <form method="post" action="/notes/{{ n.id }}/delete" onsubmit="return confirm('이 메모를 삭제할까요?')">
+        <button class="btn small danger" type="submit">삭제</button>
+      </form>
+    </div>
+  </div>
+</article>
 {% else %}
-<p>메모가 없습니다.</p>
+{% if q %}<p class="empty">“{{ q }}” 검색 결과가 없습니다.</p>
+{% else %}<p class="empty">메모가 없습니다.<br>위에서 첫 메모를 추가해 보세요.</p>{% endif %}
 {% endfor %}
-</body>
-</html>
+{% endblock %}

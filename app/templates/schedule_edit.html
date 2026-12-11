@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}일정 수정{% endblock %}
+{% block heading %}일정 수정{% endblock %}
+{% block content %}
+<form class="card add" method="post" action="/schedule/{{ item.id }}/edit">
+  <input name="title" value="{{ item.title }}" required autocomplete="off">
+  <input type="datetime-local" name="remind_at" value="{{ item.remind_at }}" required>
+  <label class="lbl">반복</label>
+  <select name="repeat_rule">
+    {% for k, v in repeats.items() %}<option value="{{ k }}" {{ 'selected' if k == item.repeat_rule }}>{{ v }}</option>{% endfor %}
+  </select>
+  <button class="btn" type="submit">저장 (알림 다시 설정)</button>
+  <a class="btn ghost" href="/schedule">취소</a>
+</form>
+{% endblock %}

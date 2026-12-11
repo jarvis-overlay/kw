@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}메모 수정{% endblock %}
+{% block heading %}메모 수정{% endblock %}
+{% block content %}
+<form class="card add" method="post" action="/notes/{{ note.id }}/edit">
+  <input name="title" value="{{ note.title }}" required autocomplete="off">
+  <textarea name="body" rows="8">{{ note.body }}</textarea>
+  <button class="btn" type="submit">저장</button>
+  <a class="btn ghost" href="/">취소</a>
+</form>
+{% endblock %}

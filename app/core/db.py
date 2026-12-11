@@ -13,6 +13,12 @@ def get_conn() -> sqlite3.Connection:
     return conn
 
 
+def _add_column(conn, table: str, col: str, ddl: str) -> None:
+    cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.execute(
@@ -39,3 +45,6 @@ def init_db() -> None:
                 data TEXT NOT NULL
             )"""
         )
+        # 기존 DB 호환을 위한 컬럼 추가
+        _add_column(conn, "notes", "pinned", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, "schedules", "repeat_rule", "TEXT NOT NULL DEFAULT 'none'")
