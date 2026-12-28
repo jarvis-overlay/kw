@@ -112,3 +112,4 @@ def init_db() -> None:
         _add_column(conn, "cafe_posts", "head_id", "TEXT NOT NULL DEFAULT ''")
         _add_column(conn, "cafe_posts", "head_name", "TEXT NOT NULL DEFAULT ''")
         _add_column(conn, "cafe_posts", "head_prefix", "INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, "cafe_posts", "posted_at", "TEXT NOT NULL DEFAULT ''")  # 게시를 시작한 시각

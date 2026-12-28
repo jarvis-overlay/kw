@@ -4,11 +4,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.cafe import naver
 from app.cafe.parse import parse_board_url
 from app.cafe.service import process_due_posts, to_html
 from app.core.db import get_conn
+from app.main import app
 
 
 # ---------- 주소 파서 ----------
@@ -660,3 +662,67 @@ def test_list_polls_only_when_pending(client):
 def test_run_saved_now_message(client):
     save_template(client, 1)
     assert "30초 안에 올라갑니다" in client.post("/cafe/saved/1/run").text
+
+
+# ---------- 하루 상한은 실제로 올린 날 기준 ----------
+def test_daily_cap_counts_actual_post_day_not_scheduled_day(client, monkeypatch):
+    # 서버가 며칠 꺼져 있다 켜져 지난 날짜의 예약 글이 밀려 있어도 상한을 넘지 않는다
+    monkeypatch.setenv("MAX_POSTS_PER_DAY", "2")
+    make_post(client, scheduled_at="2026-01-01T09:00")
+    for i in range(1, 4):
+        client.post("/cafe/posts", data={"board_id": "1", "subject": f"밀린 글{i}",
+                                         "scheduled_at": f"2026-01-01T09:0{i}"})
+    ok = lambda *a: "https://cafe.naver.com/x/1"
+    sent = [process_due_posts(datetime(2026, 1, 10, 10, i), ok, lambda t, b: None) for i in range(4)]
+    assert sent == [1, 1, 0, 0]
+    assert process_due_posts(datetime(2026, 1, 11, 10, 0), ok, lambda t, b: None) == 1
+
+
+def test_daily_cap_counts_posts_from_before_upgrade(client, monkeypatch):
+    # posted_at 이 비어 있는 기존 기록은 예약 날짜로 센다
+    monkeypatch.setenv("MAX_POSTS_PER_DAY", "1")
+    make_post(client, scheduled_at="2026-01-01T09:00")
+    client.post("/cafe/posts", data={"board_id": "1", "subject": "둘째", "scheduled_at": "2026-01-01T09:01"})
+    with get_conn() as c:
+        c.execute("UPDATE cafe_posts SET status = 'posted', posted_at = '' WHERE id = 1")
+    assert process_due_posts(datetime(2026, 1, 1, 10, 0), lambda *a: "u", lambda t, b: None) == 0
+
+
+# ---------- 게시 중에 서버가 꺼진 글 ----------
+def _leave_auto_post_in_posting(client):
+    save_template(client, 1)
+    enable_auto(client)
+    client.post("/cafe/saved/1/run")
+    with get_conn() as c:
+        c.execute("UPDATE cafe_posts SET status = 'posting'")
+
+
+def test_interrupted_post_becomes_failed_and_is_not_resent(client):
+    from app.cafe.service import recover_interrupted_posts
+    _leave_auto_post_in_posting(client)
+    notes = []
+    assert recover_interrupted_posts(lambda t, b: notes.append((t, b))) == 1
+    with get_conn() as c:
+        post = c.execute("SELECT status, error FROM cafe_posts").fetchone()
+        assert c.execute("SELECT auto_enabled FROM saved_posts").fetchone()[0] == 0
+    assert post["status"] == "failed" and "카페에서 확인" in post["error"]
+    assert "자동 게시를 멈췄습니다" in notes[0][1]
+    # 중복 게시를 막기 위해 자동으로 다시 올리지 않고, 사용자가 '다시 시도'할 때만 올린다
+    ok = lambda *a: "u"
+    assert process_due_posts(datetime(2099, 1, 1), ok, lambda t, b: None) == 0
+    client.post("/cafe/posts/1/retry")
+    assert process_due_posts(datetime(2099, 1, 1), ok, lambda t, b: None) == 1
+    assert recover_interrupted_posts(lambda t, b: None) == 0
+
+
+def test_server_start_recovers_interrupted_post(client, monkeypatch):
+    _leave_auto_post_in_posting(client)
+    with TestClient(app):          # 스케줄러를 끈 서버는 건드리지 않는다
+        pass
+    with get_conn() as c:
+        assert c.execute("SELECT status FROM cafe_posts").fetchone()[0] == "posting"
+    monkeypatch.delenv("DISABLE_SCHEDULER")
+    with TestClient(app):
+        pass
+    with get_conn() as c:
+        assert c.execute("SELECT status FROM cafe_posts").fetchone()[0] == "failed"

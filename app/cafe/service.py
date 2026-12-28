@@ -32,7 +32,34 @@ def _safe_notify(notifier, title: str, body: str) -> None:
         log.exception("알림 전송 실패")
 
 
+def _pause_auto(conn, saved_id: int) -> bool:
+    """자동 게시로 만들어진 글이면 그 저장글의 자동 게시를 끈다."""
+    if not saved_id:
+        return False
+    conn.execute("UPDATE saved_posts SET auto_enabled = 0 WHERE id = ? AND auto_enabled = 1", (saved_id,))
+    return True
+
+
 # ---------- 예약 글 처리 ----------
+def recover_interrupted_posts(notifier: Optional[Callable[[str, str], object]] = None) -> int:
+    """게시 중에 서버가 꺼져 'posting' 으로 남은 글을 '실패'로 바꾼다. 서버를 켤 때 한 번 부른다.
+
+    카페에는 이미 올라갔을 수 있으므로 자동으로 다시 올리지 않는다.
+    """
+    notifier = notifier or send_to_all
+    error = "게시 중에 서버가 꺼졌습니다. 이미 올라갔을 수 있으니 카페에서 확인한 뒤 다시 시도해 주세요"
+    with get_conn() as conn:
+        rows = conn.execute("SELECT id, subject, saved_id FROM cafe_posts WHERE status = 'posting'").fetchall()
+        paused = []
+        for row in rows:
+            conn.execute("UPDATE cafe_posts SET status = 'failed', error = ? WHERE id = ?", (error, row["id"]))
+            paused.append(_pause_auto(conn, row["saved_id"]))
+    for row, stopped in zip(rows, paused):
+        _safe_notify(notifier, "카페 게시 확인 필요",
+                     row["subject"] + (" — 자동 게시를 멈췄습니다" if stopped else ""))
+    return len(rows)
+
+
 def process_due_posts(now: Optional[datetime] = None,
                       poster: Optional[Callable] = None,
                       notifier: Optional[Callable[[str, str], object]] = None) -> int:
@@ -47,7 +74,9 @@ def process_due_posts(now: Optional[datetime] = None,
     with get_conn() as conn:
         today = now.strftime("%Y-%m-%d")
         done_today = conn.execute(
-            "SELECT COUNT(*) FROM cafe_posts WHERE status IN ('posted','posting') AND substr(scheduled_at,1,10) = ?",
+            # 예약 날짜가 아니라 실제로 올린 날로 센다 (posted_at 이 없는 기존 기록만 예약 날짜)
+            "SELECT COUNT(*) FROM cafe_posts WHERE status IN ('posted','posting') "
+            "AND substr(COALESCE(NULLIF(posted_at, ''), scheduled_at), 1, 10) = ?",
             (today,)).fetchone()[0]
         if done_today >= max_posts_per_day():
             return 0  # 오늘 상한에 도달: 내일로 미룬다
@@ -59,7 +88,8 @@ def process_due_posts(now: Optional[datetime] = None,
         ).fetchone()
         if row is None:
             return 0
-        conn.execute("UPDATE cafe_posts SET status = 'posting' WHERE id = ?", (row["id"],))
+        conn.execute("UPDATE cafe_posts SET status = 'posting', posted_at = ? WHERE id = ?",
+                     (now.strftime(FMT), row["id"]))
 
     status, result, error = "posted", "", ""
     try:
@@ -81,11 +111,7 @@ def process_due_posts(now: Optional[datetime] = None,
     with get_conn() as conn:
         conn.execute("UPDATE cafe_posts SET status = ?, result_url = ?, error = ? WHERE id = ?",
                      (status, result if status != "failed" else "", error, row["id"]))
-        paused = False
-        if status == "failed" and row["saved_id"]:
-            conn.execute("UPDATE saved_posts SET auto_enabled = 0 WHERE id = ? AND auto_enabled = 1",
-                         (row["saved_id"],))
-            paused = True
+        paused = status == "failed" and _pause_auto(conn, row["saved_id"])
     label = {"posted": "게시 완료", "dryrun": "시험 모드(올리지 않음)", "failed": "게시 실패"}[status]
     _safe_notify(notifier, f"카페 {label}", row["subject"] + (" — 자동 게시를 멈췄습니다" if paused else ""))
     return 1
